@@ -10,62 +10,156 @@
 "KAT": null,
 "PES": null,
 "SOM": null,
-"LIN": null,
+"LIN": [
+"Waterfall"
+],
 "MEI": null,
-"TAI": null,
+"TAI": [
+"___ chi"
+],
 "DAT": null,
-"SOU": null,
+"SOU": [
+"Old French coin"
+],
 "LEY": null,
-"TUN": null,
-"ANIL": null,
+"TUN": [
+"Wine cask"
+],
+"ANIL": [
+"Indigo plant"
+],
 "CIS": null,
 "LIV": null,
-"LEV": null,
-"DES": null,
-"DAS": null,
+"LEV": [
+"Bulgarian money"
+],
+"DES": [
+"___ Moines"
+],
+"DAS": [
+"German article"
+],
 "AIN": null,
 "ANE": null,
 "BPS": null,
-"OTC": null,
-"NSW": null,
-"MLS": null,
+"OTC": [
+"Without a prescription: Abbr."
+],
+"NSW": [
+"Aussie state: Abbr."
+],
+"MLS": [
+"Soccer league: Abbr."
+],
 "GOB": null,
-"TERRY": null,
-"LYDIA": null,
-"IDA": null,
-"TATE": null,
-"LEON": null,
-"RON": null,
-"SAM": null,
-"TOM": null,
-"DON": null,
-"OLIVER": null,
-"ISAAC": null,
-"ANNA": null,
-"NAN": null,
-"ALI": null,
-"IRA": null,
-"ALS": null,
-"SEC": null,
-"RET": null,
-"RAS": null,
-"LAT": null,
-"COL": null,
-"AMD": null,
-"EST": null,
-"ATP": null,
-"UTC": null,
-"NGO": null,
-"EOS": null,
-"GEN": null,
-"ARA": null,
-"TIA": null,
-"LAO": null,
-"ENROL": null,
-"TYRE": null,
-"MIL": null,
-"TSA": null,
-"CIA": null,
+"TERRY": [
+"Towel fabric"
+],
+"LYDIA": [
+"Bennet sister"
+],
+"IDA": [
+"Idaho, for short"
+],
+"TATE": [
+"London gallery"
+],
+"LEON": [
+"Lion, in Spanish"
+],
+"RON": [
+"Harry Potter's pal"
+],
+"SAM": [
+"Uncle ___"
+],
+"TOM": [
+"Male cat"
+],
+"DON": [
+"Put on"
+],
+"OLIVER": [
+"Dickens orphan"
+],
+"ISAAC": [
+"Physicist Newton"
+],
+"ANNA": [
+"\"Frozen\" princess"
+],
+"NAN": [
+"Grandma"
+],
+"ALI": [
+"Boxing great"
+],
+"IRA": [
+"Retirement acct."
+],
+"ALS": [
+"Lou Gehrig's disease, for short"
+],
+"SEC": [
+"Moment"
+],
+"RET": [
+"Not working anymore: Abbr."
+],
+"RAS": [
+"Dorm overseers: Abbr."
+],
+"LAT": [
+"Map line: Abbr."
+],
+"COL": [
+"Mountain pass"
+],
+"AMD": [
+"Chip maker"
+],
+"EST": [
+"Eastern time: Abbr."
+],
+"ATP": [
+"Tennis tour: Abbr."
+],
+"UTC": [
+"Time standard: Abbr."
+],
+"NGO": [
+"Nonprofit org."
+],
+"EOS": [
+"Dawn goddess"
+],
+"GEN": [
+"Generation"
+],
+"ARA": [
+"Altar constellation"
+],
+"TIA": [
+"Aunt, in Spanish"
+],
+"LAO": [
+"Southeast Asian language"
+],
+"ENROL": [
+"Sign up, in Canada"
+],
+"TYRE": [
+"Wheel, in Canada"
+],
+"MIL": [
+"Thousandth"
+],
+"TSA": [
+"Airport screening org."
+],
+"CIA": [
+"Spy org."
+],
 "ISRAEL": null,
 "IRAN": null,
 "BURIAL": null,
