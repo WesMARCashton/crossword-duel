@@ -430,7 +430,7 @@
       clueLists(),
       logLines(),
       el('div', { class: 'foot' }, [
-        el('span', { class: 'muted', text: `${P().title} \u00b7 ${P().author}${P().license && P().license !== 'Original' ? ' \u00b7 ' + P().license : ''}` }),
+        el('span', { class: 'muted' }, [`${P().title} \u00b7 ${P().author}`, P().source ? el('a', { href: P().source, target: '_blank', rel: 'noopener', text: ` \u00b7 ${P().license}` }) : (P().license && P().license !== 'Original' ? ' \u00b7 ' + P().license : '')]),
         m.status === 'active' ? el('button', { class: 'link danger', text: 'Resign', onclick: () => { if (confirm('Resign this match? Your opponent wins.')) socket.emit('resign', { code: S.code }); } }) : el('button', { class: 'primary', text: 'New match', onclick: () => go('/new') })
       ])
     ]);

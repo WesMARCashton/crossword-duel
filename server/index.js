@@ -6,6 +6,7 @@ const { Server } = require('socket.io');
 const Auth = require('./auth');
 const Puzzles = require('./puzzles');
 const Match = require('./match');
+const Sync = require('./sync');
 
 const PORT = process.env.PORT || 3000;
 const app = express();
@@ -248,6 +249,7 @@ async function start(opts = {}) {
   Puzzles.load();
   await initDb(opts).catch(e => { console.error('[db] init failed', e.message); pool = null; });
   Auth.init(pool, opts);
+  if (pool && !opts.noSync) Sync.start(pool);
   if (pool) {
     const { rows } = await pool.query(`SELECT * FROM matches WHERE status = 'active' AND mode = 'live'`);
     rows.forEach(r => { const m = rowToMatch(r); if (!Match.timeout(m, Date.now())) schedule(m); else saveMatch(m).then(() => schedule(m)); });

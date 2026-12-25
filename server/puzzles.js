@@ -77,6 +77,16 @@ function load() {
   return LIB;
 }
 
+// Add one puzzle at runtime (from the daily sync). Returns false if it's a duplicate or broken.
+function add(raw) {
+  try {
+    const n = normalise(raw);
+    if (BY_ID.has(n.id)) return false;
+    LIB.push(n); BY_ID.set(n.id, n);
+    return true;
+  } catch (e) { console.error('[puzzles] add failed', raw && raw.id, e.message); return false; }
+}
+
 const get = (id) => BY_ID.get(id) || null;
 function counts() { const c = { mini: 0, mid: 0, full: 0 }; LIB.forEach(p => c[p.size]++); return c; }
 function pick(size, avoidIds) {
@@ -97,4 +107,4 @@ function publicPuzzle(p) {
   };
 }
 
-module.exports = { load, get, pick, counts, publicPuzzle, entriesOf, cellsOf, normalise };
+module.exports = { load, add, get, pick, counts, publicPuzzle, entriesOf, cellsOf, normalise };
