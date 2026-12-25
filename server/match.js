@@ -21,7 +21,7 @@ function sanitizeSettings(b) {
   };
 }
 
-function newState() { return { filled: {}, scores: {}, turn: null, turnStartedAt: null, retriesLeft: 0, log: [] }; }
+function newState() { return { filled: {}, cells: {}, scores: {}, turn: null, turnStartedAt: null, retriesLeft: 0, log: [] }; }
 
 function other(m, uid) { return uid === m.p1 ? m.p2 : m.p1; }
 
@@ -62,6 +62,14 @@ function finishIfDone(m, now) {
   return false;
 }
 
+// Cells already showing a letter (from any solved entry)
+function revealedCells(m) { return new Set(Object.keys(m.state.cells || {})); }
+// An entry whose every letter is already showing is worth 0, so it fills itself in (no points to anyone)
+function autoComplete(m, p) {
+  const known = revealedCells(m);
+  p.entries.forEach(e => { if (!m.state.filled[e.id] && Puzzles.cellsOf(e).every(([r, c]) => known.has(r + ',' + c))) m.state.filled[e.id] = 'auto'; });
+}
+
 const normalise = (w) => String(w || '').toUpperCase().replace(/[^A-Z]/g, '');
 
 // Returns { ok, error?, result: 'correct'|'retry'|'wrong', points? }
@@ -75,11 +83,17 @@ function guess(m, uid, entryId, word, now) {
   const w = normalise(word);
   if (w.length !== e.len) return { ok: false, error: `That answer needs ${e.len} letters.` };
   if (w === e.answer) {
+    // You only score the letters that weren't already on the board
+    const owners = m.state.cells || (m.state.cells = {});
+    const fresh = Puzzles.cellsOf(e).filter(([r, c]) => !owners[r + ',' + c]);
+    const pts = fresh.length;
+    fresh.forEach(([r, c]) => { owners[r + ',' + c] = uid; });
     m.state.filled[e.id] = uid;
-    m.state.scores[uid] = (m.state.scores[uid] || 0) + e.len;
-    log(m, { t: now, kind: 'correct', by: uid, entry: e.id, points: e.len });
+    m.state.scores[uid] = (m.state.scores[uid] || 0) + pts;
+    log(m, { t: now, kind: 'correct', by: uid, entry: e.id, points: pts });
+    autoComplete(m, p);
     if (!finishIfDone(m, now)) startTurn(m, other(m, uid), now);
-    return { ok: true, result: 'correct', points: e.len };
+    return { ok: true, result: 'correct', points: pts };
   }
   if (m.state.retriesLeft > 0) {
     m.state.retriesLeft--;
@@ -120,13 +134,8 @@ function view(m, names, forUid) {
   const p = Puzzles.get(m.puzzleId);
   const letters = p ? p.grid.map(r => r.split('').map(() => null)) : [];
   if (p) {
-    Object.entries(m.state.filled).forEach(([id, by]) => {
-      const e = p.entries.find(x => x.id === id); if (!e) return;
-      Puzzles.cellsOf(e).forEach(([r, c], i) => {
-        const cur = letters[r][c];
-        letters[r][c] = { ch: e.answer[i], by: cur && cur.by !== by ? 'both' : by };
-      });
-    });
+    // A cell belongs to whoever revealed it first (that's who got its point)
+    Object.entries(m.state.cells || {}).forEach(([k, by]) => { const [r, c] = k.split(',').map(Number); letters[r][c] = { ch: p.grid[r][c], by }; });
   }
   const showAll = m.status === 'done';
   return {
@@ -142,7 +151,7 @@ function view(m, names, forUid) {
     deadline: deadline(m),
     serverNow: Date.now(),
     log: m.state.log.slice(-20),
-    remaining: p ? p.entries.filter(e => !m.state.filled[e.id]).reduce((s, e) => s + e.len, 0) : 0
+    remaining: p ? (() => { const k = revealedCells(m); let n = 0; p.grid.forEach((row, r) => row.split('').forEach((ch, c) => { if (ch !== '#' && !k.has(r + ',' + c)) n++; })); return n; })() : 0
   };
 }
 

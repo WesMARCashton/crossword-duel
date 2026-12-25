@@ -328,7 +328,7 @@
       const L = m.letters[r][c];
       const sol = m.solution && !L ? m.solution[r][c] : null;
       const key = r + ',' + c;
-      const who = L ? (L.by === 'both' ? 'both' : L.by === m.you ? 'me' : 'them') : '';
+      const who = L ? (L.by === m.you ? 'me' : 'them') : '';
       g.appendChild(el('div', {
         class: 'cell' + (selCells.has(key) ? ' sel' : '') + (who ? ' ' + who : '') + (preview[key] ? ' ghost' : '') + (sol ? ' sol' : ''),
         onclick: () => tapCell(r, c)
@@ -346,7 +346,7 @@
     if (m.status !== 'active') return null;
     if (!myTurn()) return el('div', { class: 'bar wait' }, [el('div', { class: 'bar-clue', text: `${nameOf(m.turn)}\u2019s turn\u2026` }), e ? el('div', { class: 'bar-sub', text: `${e.num}-${e.dir === 'across' ? 'Across' : 'Down'}: ${e.clue}` }) : null]);
     if (!e) return el('div', { class: 'bar' }, [el('div', { class: 'bar-clue', text: 'Your turn: tap a square or a clue.' }), retriesPill()]);
-    if (m.filled[e.id]) return el('div', { class: 'bar' }, [el('div', { class: 'bar-clue', text: `${e.num}-${e.dir === 'across' ? 'Across' : 'Down'}: ${e.clue}` }), el('div', { class: 'bar-sub', text: `Solved by ${nameOf(m.filled[e.id])}` })]);
+    if (m.filled[e.id]) return el('div', { class: 'bar' }, [el('div', { class: 'bar-clue', text: `${e.num}-${e.dir === 'across' ? 'Across' : 'Down'}: ${e.clue}` }), el('div', { class: 'bar-sub', text: m.filled[e.id] === 'auto' ? 'Filled in by crossing words (no points)' : `Solved by ${nameOf(m.filled[e.id])}` })]);
     const pat = patternOf(e);
     const blanks = pat.filter(x => !x).length;
     const inp = el('input', { id: 'guess', class: 'guess', value: S.typed, maxlength: String(e.len), autocapitalize: 'characters', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'send', placeholder: pat.map(x => x || '_').join(' ') });
@@ -354,7 +354,7 @@
     inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') submitGuess(); });
     return el('div', { class: 'bar' }, [
       el('div', { class: 'bar-clue' }, [el('b', { text: `${e.num}-${e.dir === 'across' ? 'Across' : 'Down'} (${e.len}) ` }), e.clue]),
-      el('div', { class: 'bar-sub', text: `Worth ${e.len} points. ` + (blanks < e.len ? `Type the ${blanks} missing letter${blanks === 1 ? '' : 's'}, or the whole word.` : 'Type the whole word.') }),
+      el('div', { class: 'bar-sub', text: `Worth ${blanks} point${blanks === 1 ? '' : 's'} (only new letters count). ` + (blanks < e.len ? `Type the ${blanks} missing letter${blanks === 1 ? '' : 's'}, or the whole word.` : 'Type the whole word.') }),
       el('div', { class: 'bar-row' }, [inp, el('button', { class: 'primary', text: 'Submit', disabled: S.busy || null, onclick: submitGuess })]),
       retriesPill()
     ]);
@@ -376,8 +376,8 @@
       el('h4', { text: dir === 'across' ? 'Across' : 'Down' }),
       ...P().entries.filter(e => e.dir === dir).map(e => {
         const by = m.filled[e.id];
-        return el('button', { class: 'clue' + (S.sel === e.id ? ' on' : '') + (by ? ' done ' + (by === m.you ? 'me' : 'them') : ''), onclick: () => selectEntry(e) }, [
-          el('span', { class: 'cn', text: String(e.num) }), el('span', { class: 'ct', text: e.clue }), el('span', { class: 'cl', text: String(e.len) })
+        return el('button', { class: 'clue' + (S.sel === e.id ? ' on' : '') + (by ? ' done ' + (by === 'auto' ? 'auto' : by === m.you ? 'me' : 'them') : ''), onclick: () => selectEntry(e) }, [
+          el('span', { class: 'cn', text: String(e.num) }), el('span', { class: 'ct', text: e.clue }), el('span', { class: 'cl', text: by ? '' : String(patternOf(e).filter(x => !x).length) + ' pt' })
         ]);
       })
     ]);
