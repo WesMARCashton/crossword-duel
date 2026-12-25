@@ -3,12 +3,17 @@
   "version": "0.1.0",
   "description": "Head-to-head competitive crossword",
   "main": "server/index.js",
-  "scripts": { "start": "node server/index.js" },
+  "scripts": {
+    "start": "node server/index.js"
+  },
   "dependencies": {
     "express": "^4.19.2",
     "google-auth-library": "^11.3.4",
     "pg": "^8.23.1",
-    "socket.io": "^4.7.5"
+    "socket.io": "^4.7.5",
+    "web-push": "^4.0.0"
   },
-  "engines": { "node": ">=18.0.0" }
+  "engines": {
+    "node": ">=18.0.0"
+  }
 }

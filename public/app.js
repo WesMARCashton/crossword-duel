@@ -3,7 +3,7 @@
   const root = document.getElementById('app');
   const S = {
     user: null, clientId: null, view: 'loading', matches: [], stats: null, library: null,
-    match: null, code: null, invite: null, sel: null, dir: 'across', typed: '', flash: null, skew: 0, busy: false, error: null
+    match: null, code: null, invite: null, opponents: [], board: null, boardPeriod: 'all', player: null, push: null, sel: null, dir: 'across', typed: '', flash: null, skew: 0, busy: false, error: null
   };
   let socket = null;
 
@@ -46,7 +46,7 @@
       localStorage.removeItem('xwd_after_signin');
       history.replaceState({}, '', back && S.user ? back : '/');
     }
-    if (S.user) connect();
+    if (S.user) { connect(); refreshPush().then(() => { if (S.view === 'home') render(); }); }
     route();
   }
 
@@ -56,14 +56,46 @@
     socket.on('match', (m) => {
       if (S.code !== m.code) return;
       const prev = S.match;
+      if (prev && prev.code === m.code && prev.rematch && !m.rematch) m.rematch = prev.rematch;
+      if (m.status === 'done' && (!prev || prev.status !== 'done')) setTimeout(refreshMatch, 300);
       S.match = m; S.skew = m.serverNow - Date.now();
       if (S.sel && m.filled[S.sel]) { S.sel = null; S.typed = ''; }
       if (prev && prev.turn !== m.you && m.turn === m.you && m.status === 'active') { buzz(); }
       render();
     });
-    socket.on('matches_changed', () => { if (S.view === 'home') loadHome(); });
-    socket.on('connect', () => { if (S.code && S.view === 'match') socket.emit('watch', { code: S.code }); });
+    socket.on('matches_changed', () => { if (S.view === 'home') loadHome(); if (S.view === 'match' && S.match && S.match.status === 'done') refreshMatch(); });
+    document.addEventListener('visibilitychange', () => socket.emit('visible', !document.hidden));
+    socket.on('connect', () => { socket.emit('visible', !document.hidden); if (S.code && S.view === 'match') socket.emit('watch', { code: S.code }); });
   }
+  // ---------- notifications ----------
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  function b64ToBytes(b64) { const p = '='.repeat((4 - b64.length % 4) % 4); const raw = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...raw].map(c => c.charCodeAt(0))); }
+  async function pushStatus() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return isIOS && !standalone ? 'ios-install' : 'unsupported';
+    if (Notification.permission === 'denied') return 'denied';
+    try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); return sub ? 'on' : 'off'; } catch (e) { return 'off'; }
+  }
+  async function enablePush() {
+    const { key } = await api('/api/push/key');
+    if (!key) { toast('Notifications aren\u2019t set up on the server yet', 'warn'); return; }
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { S.push = 'denied'; render(); return; }
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+    await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ sub }) });
+    S.push = 'on'; toast('Notifications on', 'good'); render();
+  }
+  async function disablePush() {
+    const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+    if (sub) { await api('/api/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {}); await sub.unsubscribe(); }
+    S.push = 'off'; render();
+  }
+  async function refreshPush() {
+    S.push = await pushStatus();
+    if (S.push === 'on') { try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ sub }) }).catch(() => {}); } catch (e) { /* ignore */ } }
+  }
+
   const buzz = () => { try { navigator.vibrate && navigator.vibrate([80, 50, 80]); } catch (e) { /* ignore */ } };
 
   async function route() {
@@ -74,16 +106,31 @@
     if (m) return openMatch(m[1].toUpperCase());
     if (p === '/new') { S.view = 'new'; S.library = S.library || await api('/api/library').catch(() => null); return render(); }
     if (p === '/join') { S.view = 'join'; return render(); }
+    if (p === '/stats') { S.view = 'stats'; render(); S.stats = await api('/api/stats').catch(() => S.stats); return render(); }
+    if (p === '/leaderboard') { S.view = 'board'; render(); return loadBoard(); }
+    const pm = p.match(/^\/p\/(\d+)/);
+    if (pm) { S.view = 'player'; S.player = null; render(); S.player = await api('/api/players/' + pm[1]).catch(e => ({ error: e.message })); return render(); }
     S.view = 'home'; S.code = null; S.match = null;
     render(); loadHome();
   }
 
   async function loadHome() {
     try {
-      const [ms, st] = await Promise.all([api('/api/matches'), api('/api/stats')]);
-      S.matches = ms.matches; S.stats = st;
+      const [ms, st, op] = await Promise.all([api('/api/matches'), api('/api/stats'), api('/api/opponents')]);
+      S.matches = ms.matches; S.stats = st; S.opponents = op.opponents;
+      const n = S.matches.filter(m => m.yourTurn || m.status === 'challenge').length;
+      document.title = (n ? `(${n}) ` : '') + 'Crossword Duel';
+      try { if (navigator.setAppBadge) n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } catch (e) { /* ignore */ }
     } catch (e) { if (e.status === 401) { S.user = null; } }
     if (S.view === 'home' || S.view === 'signin') render();
+  }
+
+  async function loadBoard() {
+    S.board = await api('/api/leaderboard?period=' + S.boardPeriod).catch(() => ({ players: [] }));
+    render();
+  }
+  async function refreshMatch() {
+    try { const r = await api('/api/matches/' + S.code); if (r.match) { S.match = r.match; render(); } } catch (e) { /* ignore */ }
   }
 
   async function openMatch(code) {
@@ -143,29 +190,97 @@
     const theirTurn = mine.filter(m => m.status === 'active' && !m.yourTurn);
     const waiting = mine.filter(m => m.status === 'waiting');
     const done = mine.filter(m => m.status === 'done').slice(0, 10);
-    const card = (m) => el('button', { class: 'mcard' + (m.yourTurn ? ' hot' : ''), onclick: () => go('/m/' + m.code) }, [
+    const challenges = mine.filter(m => m.status === 'challenge');
+    const card = (m) => el('button', { class: 'mcard' + (m.yourTurn || m.status === 'challenge' ? ' hot' : ''), onclick: () => go('/m/' + m.code) }, [
       el('div', { class: 'mcard-top' }, [
-        el('b', { text: m.opponent ? 'vs ' + m.opponent : 'Waiting for opponent' }),
-        el('span', { class: 'tag', text: m.status === 'done' ? ({ won: 'Won', lost: 'Lost', draw: 'Draw' })[m.result] : m.yourTurn ? 'Your turn' : m.status === 'waiting' ? 'Invite sent' : 'Their turn' })
+        el('b', { text: m.status === 'challenge' ? `${m.opponent} ${m.rematch ? 'wants a rematch' : 'challenged you'}` : m.opponent ? 'vs ' + m.opponent : 'Waiting for opponent' }),
+        el('span', { class: 'tag', text: m.status === 'challenge' ? 'Accept?' : m.status === 'done' ? ({ won: 'Won', lost: 'Lost', draw: 'Draw' })[m.result] : m.yourTurn ? 'Your turn' : m.status === 'waiting' ? (m.invitee ? 'Challenge sent' : 'Invite sent') : 'Their turn' })
       ]),
-      el('div', { class: 'mcard-sub', text: (m.opponent ? `${m.you} \u2013 ${m.them} \u00b7 ` : `Code ${m.code} \u00b7 `) + modeLabel(m) })
+      el('div', { class: 'mcard-sub', text: (m.status === 'challenge' || m.status === 'waiting' ? (m.invitee || m.status === 'challenge' ? '' : `Code ${m.code} \u00b7 `) : `${m.you} \u2013 ${m.them} \u00b7 `) + modeLabel(m) })
     ]);
     const section = (title, list) => list.length ? el('section', {}, [el('h3', { class: 'sec', text: title }), ...list.map(card)]) : null;
     const st = S.stats;
     return el('main', { class: 'screen' }, [
       header(el('button', { class: 'link', text: 'Sign out', onclick: async () => { await api('/auth/logout', { method: 'POST' }); location.href = '/'; } })),
       el('h2', { class: 'hello', text: `Hi ${S.user.name}` }),
-      st ? el('div', { class: 'statline' }, [stat('Wins', st.wins), stat('Losses', st.losses), stat('Draws', st.draws)]) : null,
+      st ? el('button', { class: 'statline plain', onclick: () => go('/stats') }, [stat('Wins', st.wins), stat('Losses', st.losses), stat('Streak', st.streak)]) : null,
+      el('div', { class: 'navrow' }, [
+        el('button', { class: 'chip', text: '\ud83d\udcca My stats', onclick: () => go('/stats') }),
+        el('button', { class: 'chip', text: '\ud83c\udfc6 Leaderboard', onclick: () => go('/leaderboard') })
+      ]),
+      pushCard(),
       el('div', { class: 'actions' }, [
         el('button', { class: 'primary', text: 'New match', onclick: () => go('/new') }),
         el('button', { class: 'secondary', text: 'Join with a code', onclick: () => go('/join') })
       ]),
       S.error ? el('p', { class: 'error', text: S.error }) : null,
+      section('Challenges', challenges),
       section('Your turn', yourTurn),
       section('Waiting on them', theirTurn),
       section('Invites out', waiting),
       section('Finished', done),
+      (S.opponents || []).length ? el('section', {}, [el('h3', { class: 'sec', text: 'Challenge someone you\u2019ve played' }), el('div', { class: 'chips' }, S.opponents.map(o => el('button', { class: 'chip', text: o.name, onclick: () => { NEW.opponent = o; go('/new'); } })))]) : null,
       !mine.length ? el('p', { class: 'muted center-text', text: 'No matches yet. Start one and send the link to someone.' }) : null
+    ]);
+  }
+
+  function pushCard() {
+    const st = S.push;
+    if (!st || st === 'on' || st === 'unsupported') return st === 'on' ? el('div', { class: 'pushline' }, [el('span', { text: '\ud83d\udd14 Notifications on' }), el('button', { class: 'link', text: 'Turn off', onclick: () => disablePush() })]) : null;
+    if (st === 'ios-install') return el('div', { class: 'pushcard' }, [el('b', { text: '\ud83d\udd14 Get "your move" alerts' }), el('div', { class: 'hint', text: 'On iPhone: tap Share \u2192 Add to Home Screen, open Crossword Duel from there, then turn notifications on.' })]);
+    if (st === 'denied') return el('div', { class: 'pushcard' }, [el('b', { text: '\ud83d\udd15 Notifications are blocked' }), el('div', { class: 'hint', text: 'Allow them for this site in your browser or phone settings.' })]);
+    return el('div', { class: 'pushcard' }, [
+      el('div', {}, [el('b', { text: '\ud83d\udd14 Get "your move" alerts' }), el('div', { class: 'hint', text: 'Know when it\u2019s your turn, when someone challenges you, and how matches end.' })]),
+      el('button', { class: 'primary', text: 'Turn on', onclick: () => enablePush().catch(e => toast(e.message, 'warn')) })
+    ]);
+  }
+
+  function statsBlock(st) {
+    return el('div', { class: 'statgrid' }, [
+      stat('Played', st.played), stat('Win %', st.winPct + '%'), stat('Wins', st.wins), stat('Losses', st.losses),
+      stat('Draws', st.draws), stat('Streak', st.streak), stat('Best streak', st.bestStreak), stat('Avg score', st.avg),
+      stat('Best score', st.bestScore), stat('Words solved', st.wordsSolved),
+      stat('Live W\u2013L', `${st.live.w}\u2013${st.live.l}`), stat('Free play W\u2013L', `${st.free.w}\u2013${st.free.l}`)
+    ]);
+  }
+  function statsView() {
+    const st = S.stats;
+    return el('main', { class: 'screen' }, [
+      header(), el('h2', { text: 'My stats' }),
+      !st ? el('p', { class: 'muted', text: 'Loading\u2026' }) : el('div', {}, [
+        statsBlock(st),
+        st.bestWord ? el('div', { class: 'bestword' }, [el('span', { text: 'Biggest word: ' }), el('b', { text: st.bestWord.word }), el('span', { text: ` (+${st.bestWord.pts})` })]) : null,
+        el('h3', { class: 'sec', text: 'Head to head' }),
+        st.vs && st.vs.length ? el('div', {}, st.vs.map(v => el('button', { class: 'row', onclick: () => go('/p/' + v.id) }, [el('b', { text: v.name }), el('span', { text: `${v.w}\u2013${v.l}${v.d ? '\u2013' + v.d : ''}` })]))) : el('p', { class: 'muted', text: 'Finish a match to start your record.' })
+      ])
+    ]);
+  }
+  function boardView() {
+    const b = S.board;
+    const tab = (k, label) => el('button', { class: S.boardPeriod === k ? 'on' : '', text: label, onclick: () => { S.boardPeriod = k; S.board = null; render(); loadBoard(); } });
+    return el('main', { class: 'screen' }, [
+      header(), el('h2', { text: 'Leaderboard' }),
+      el('div', { class: 'seg' }, [tab('all', 'All time'), tab('month', 'This month')]),
+      !b ? el('p', { class: 'muted', text: 'Loading\u2026' }) : !b.players.length ? el('p', { class: 'muted', text: 'No finished matches yet.' }) :
+        el('div', { class: 'board' }, [
+          el('div', { class: 'brow head' }, [el('span', { text: '#' }), el('span', { text: 'Player' }), el('span', { text: 'W\u2013L' }), el('span', { text: 'Win %' }), el('span', { text: 'Pts' })]),
+          ...b.players.map((p, i) => el('button', { class: 'brow' + (p.you ? ' you' : ''), onclick: () => go('/p/' + p.id) }, [
+            el('span', { text: String(i + 1) }), el('b', { text: p.name }), el('span', { text: `${p.wins}\u2013${p.losses}` }), el('span', { text: p.winPct + '%' }), el('span', { text: String(p.points) })
+          ]))
+        ])
+    ]);
+  }
+  function playerView() {
+    const d = S.player;
+    if (!d) return el('main', { class: 'screen' }, [header(), el('p', { class: 'muted', text: 'Loading\u2026' })]);
+    if (d.error) return el('main', { class: 'screen' }, [header(), el('p', { class: 'error', text: d.error })]);
+    const me = d.player.id === S.user.id;
+    return el('main', { class: 'screen' }, [
+      header(), el('h2', { text: d.player.name + (me ? ' (you)' : '') }),
+      statsBlock(d.stats),
+      d.stats.bestWord ? el('div', { class: 'bestword' }, [el('span', { text: 'Biggest word: ' }), el('b', { text: d.stats.bestWord.word }), el('span', { text: ` (+${d.stats.bestWord.pts})` })]) : null,
+      !me ? el('div', { class: 'h2h' }, [el('div', { class: 'sec', text: 'You vs ' + d.player.name }), el('div', { class: 'h2h-score', text: `${d.vsYou.youWon} \u2013 ${d.vsYou.theyWon}` + (d.vsYou.draws ? ` (${d.vsYou.draws} draw${d.vsYou.draws > 1 ? 's' : ''})` : '') })]) : null,
+      !me ? el('button', { class: 'primary big', text: `Challenge ${d.player.name}`, onclick: () => { NEW.opponent = { id: d.player.id, name: d.player.name }; go('/new'); } }) : null
     ]);
   }
   const stat = (k, v) => el('div', { class: 'stat' }, [el('b', { text: String(v) }), el('span', { text: k })]);
@@ -178,7 +293,8 @@
     })));
     return el('main', { class: 'screen' }, [
       header(),
-      el('h2', { text: 'New match' }),
+      el('h2', { text: NEW.opponent ? `Challenge ${NEW.opponent.name}` : 'New match' }),
+      NEW.opponent ? el('div', { class: 'hint' }, [`They\u2019ll get a notification and can accept from their home screen. `, el('button', { class: 'link', text: 'Use an invite link instead', onclick: () => { NEW.opponent = null; render(); } })]) : null,
       el('label', { class: 'field-label', text: 'Mode' }),
       seg('mode', [['live', 'Live (timed turns)'], ['free', 'Free play']]),
       el('p', { class: 'hint', text: NEW.mode === 'live' ? 'Both of you play at the same time. If the clock runs out, your turn passes.' : 'No clock. Take your turn whenever. Good for playing over a day or two.' }),
@@ -190,9 +306,9 @@
       seg('size', [['any', 'Any'], ['mini', `Mini (${counts.mini || 0})`, !counts.mini], ['mid', `Mid (${counts.mid || 0})`, !counts.mid], ['full', `Full (${counts.full || 0})`, !counts.full]]),
       S.error ? el('p', { class: 'error', text: S.error }) : null,
       el('button', {
-        class: 'primary big', text: S.busy ? 'Creating\u2026' : 'Create & get invite link', disabled: S.busy || null, onclick: async () => {
+        class: 'primary big', text: S.busy ? 'Creating\u2026' : NEW.opponent ? 'Send challenge' : 'Create & get invite link', disabled: S.busy || null, onclick: async () => {
           S.busy = true; S.error = null; render();
-          try { const r = await api('/api/matches', { method: 'POST', body: JSON.stringify(NEW) }); S.busy = false; go('/m/' + r.code); }
+          try { const body = { ...NEW, opponent: NEW.opponent ? NEW.opponent.id : null }; const r = await api('/api/matches', { method: 'POST', body: JSON.stringify(body) }); S.busy = false; NEW.opponent = null; go('/m/' + r.code); }
           catch (e) { S.busy = false; S.error = e.message; render(); }
         }
       })
@@ -400,8 +516,8 @@
     const link = location.origin + '/m/' + m.code;
     return el('main', { class: 'screen center' }, [
       header(),
-      el('h2', { text: 'Invite your opponent' }),
-      el('p', { class: 'hint', text: 'Send them this link. The match starts the moment they accept.' }),
+      el('h2', { text: m.invitee ? `Waiting for ${m.names[m.invitee] || 'them'}` : 'Invite your opponent' }),
+      el('p', { class: 'hint', text: m.invitee ? 'They\u2019ve been notified. The match starts the moment they accept. You can also send them the link.' : 'Send them this link. The match starts the moment they accept.' }),
       el('div', { class: 'invite-code', text: m.code }),
       el('div', { class: 'invite-link', text: link }),
       el('div', { class: 'actions' }, [
@@ -413,12 +529,28 @@
     ]);
   }
 
+  function rematchButton() {
+    const m = S.match, r = m.rematch, o = nameOf(opp());
+    if (r && r.started) return el('button', { class: 'primary', text: 'Go to the rematch', onclick: () => go('/m/' + r.code) });
+    if (r && r.mine) return el('div', { class: 'hint', text: `Rematch sent. Waiting for ${o} to accept\u2026` });
+    if (r && !r.mine) return el('button', { class: 'primary', text: `${o} wants a rematch: Accept`, onclick: async () => { try { await api(`/api/matches/${r.code}/join`, { method: 'POST' }); go('/m/' + r.code); } catch (e) { toast(e.message, 'warn'); } } });
+    return el('button', { class: 'primary', text: '\u21bb Rematch', onclick: async () => {
+      try {
+        const out = await api(`/api/matches/${m.code}/rematch`, { method: 'POST' });
+        if (out.accept) { await api(`/api/matches/${out.code}/join`, { method: 'POST' }); go('/m/' + out.code); }
+        else { m.rematch = { code: out.code, mine: true }; render(); }
+      } catch (e) { toast(e.message, 'warn'); }
+    } });
+  }
+
   function matchView() {
     const m = S.match;
     if (m.status === 'waiting') return waitingView();
     const banner = m.status === 'done' ? el('div', { class: 'banner ' + (m.winner === m.you ? 'win' : m.winner ? 'lose' : 'draw') }, [
       el('div', { class: 'banner-big', text: m.winner === m.you ? 'You win!' : m.winner ? `${nameOf(m.winner)} wins` : 'It\u2019s a draw' }),
-      el('div', { text: `${m.scores[m.you] || 0} \u2013 ${m.scores[opp()] || 0}` })
+      el('div', { text: `${m.scores[m.you] || 0} \u2013 ${m.scores[opp()] || 0}` }),
+      m.best ? el('div', { class: 'banner-sub', text: [[m.you, 'Your'], [opp(), `${nameOf(opp())}\u2019s`]].filter(([u]) => m.best[u]).map(([u, who]) => `${who} biggest word: ${m.best[u].word} (+${m.best[u].pts})`).join(' \u00b7 ') }) : null,
+      rematchButton()
     ]) : null;
     return el('main', { class: 'screen game' }, [
       header(el('span', { class: 'mode-pill', text: modeLabel(m) + (m.retries ? ` \u00b7 ${m.retries} retr${m.retries === 1 ? 'y' : 'ies'}` : '') })),
@@ -439,7 +571,7 @@
   function render() {
     const active = document.activeElement && document.activeElement.id === 'guess';
     root.innerHTML = '';
-    const v = { loading: () => el('main', { class: 'screen center' }, [el('p', { class: 'muted', text: 'Loading\u2026' })]), signin: signinView, home: homeView, new: newView, join: joinView, invite: inviteView, match: () => S.match ? matchView() : null }[S.view];
+    const v = { stats: statsView, board: boardView, player: playerView, loading: () => el('main', { class: 'screen center' }, [el('p', { class: 'muted', text: 'Loading\u2026' })]), signin: signinView, home: homeView, new: newView, join: joinView, invite: inviteView, match: () => S.match ? matchView() : null }[S.view];
     const node = v && v();
     if (node) root.appendChild(node);
     if (S.flash) root.appendChild(el('div', { class: 'toast ' + (S.flash.kind || ''), text: S.flash.text }));

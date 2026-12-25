@@ -91,6 +91,10 @@ function guess(m, uid, entryId, word, now) {
     m.state.filled[e.id] = uid;
     m.state.scores[uid] = (m.state.scores[uid] || 0) + pts;
     log(m, { t: now, kind: 'correct', by: uid, entry: e.id, points: pts });
+    const best = m.state.best || (m.state.best = {});
+    if (!best[uid] || pts > best[uid].pts) best[uid] = { pts, word: e.answer };
+    const solved = m.state.solved || (m.state.solved = {});
+    solved[uid] = (solved[uid] || 0) + 1;
     autoComplete(m, p);
     if (!finishIfDone(m, now)) startTurn(m, other(m, uid), now);
     return { ok: true, result: 'correct', points: pts };
@@ -140,7 +144,8 @@ function view(m, names, forUid) {
   const showAll = m.status === 'done';
   return {
     code: m.code, mode: m.mode, turnSeconds: m.turnSeconds, retries: m.retries, status: m.status,
-    p1: m.p1, p2: m.p2, names, you: forUid, winner: m.winner || null,
+    p1: m.p1, p2: m.p2, invitee: m.invitee || null, names, you: forUid, winner: m.winner || null,
+    best: m.status === 'done' ? (m.state.best || {}) : null,
     puzzle: p ? Puzzles.publicPuzzle(p) : null,
     solution: showAll && p ? p.grid : null,
     letters,

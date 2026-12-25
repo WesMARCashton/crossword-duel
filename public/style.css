@@ -142,3 +142,23 @@ h1, h2, h3 { font-family: Fraunces, Georgia, serif; margin: 4px 0; letter-spacin
 .toast.good { background: var(--good); }
 .toast.bad { background: var(--bad); }
 @keyframes drop { from { transform: translate(-50%, -20px); opacity: 0; } }
+
+/* Step 3: stats, leaderboard, challenges, notifications */
+.statline.plain { background: none; border: 0; padding: 0; width: 100%; display: flex; gap: 8px; }
+.navrow, .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { border: 2px solid var(--ink); background: #fffdf8; border-radius: 999px; padding: 8px 14px; font-weight: 700; font-size: 14px; }
+.pushcard { display: flex; gap: 10px; align-items: center; justify-content: space-between; border: 2px dashed var(--ink); border-radius: var(--radius); padding: 10px 12px; background: #fffdf8; }
+.pushcard .hint { margin: 2px 0 0; font-size: 13px; }
+.pushline { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--ink-2); }
+.statgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.statgrid .stat b { font-size: 22px; }
+.bestword { margin-top: 10px; font-size: 15px; }
+.row { display: flex; justify-content: space-between; width: 100%; background: #fffdf8; border: 2px solid var(--ink); border-radius: 10px; padding: 10px 12px; margin-bottom: 6px; font-size: 15px; }
+.board { display: flex; flex-direction: column; gap: 4px; }
+.brow { display: grid; grid-template-columns: 28px 1fr 64px 56px 56px; gap: 6px; align-items: center; width: 100%; text-align: left; background: #fffdf8; border: 2px solid var(--ink); border-radius: 10px; padding: 9px 10px; font-size: 14px; }
+.brow.head { background: none; border: 0; font-size: 12px; color: var(--ink-2); text-transform: uppercase; letter-spacing: .06em; padding: 0 10px; }
+.brow.you { box-shadow: 3px 3px 0 var(--me); }
+.h2h { text-align: center; border: 2px solid var(--ink); border-radius: var(--radius); padding: 10px; background: #fffdf8; }
+.h2h-score { font-family: Fraunces, Georgia, serif; font-size: 30px; font-weight: 800; }
+.banner-sub { font-size: 13px; color: var(--ink-2); margin: 4px 0 8px; }
+.banner .primary { margin-top: 6px; }
