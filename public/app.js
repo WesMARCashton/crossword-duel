@@ -1,0 +1,450 @@
+// Crossword Duel — client
+(function () {
+  const root = document.getElementById('app');
+  const S = {
+    user: null, clientId: null, view: 'loading', matches: [], stats: null, library: null,
+    match: null, code: null, invite: null, sel: null, dir: 'across', typed: '', flash: null, skew: 0, busy: false, error: null
+  };
+  let socket = null;
+
+  // ---------- helpers ----------
+  function el(tag, attrs, kids) {
+    const n = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => {
+      if (v == null || v === false) return;
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (k === 'style') n.setAttribute('style', v);
+      else n.setAttribute(k, v === true ? '' : v);
+    });
+    (Array.isArray(kids) ? kids : [kids]).flat().forEach(k => { if (k == null || k === false) return; n.appendChild(typeof k === 'string' ? document.createTextNode(k) : k); });
+    return n;
+  }
+  const api = async (url, opts) => {
+    const r = await fetch(url, Object.assign({ credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } }, opts || {}));
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error || 'Request failed'), { status: r.status });
+    return j;
+  };
+  const go = (path) => { if (location.pathname !== path) history.pushState({}, '', path); route(); };
+  window.addEventListener('popstate', () => route());
+  const toast = (text, kind) => { S.flash = { text, kind, at: Date.now() }; render(); setTimeout(() => { if (S.flash && Date.now() - S.flash.at > 2400) { S.flash = null; render(); } }, 2600); };
+  const modeLabel = (m) => m.mode === 'live' ? `Live \u00b7 ${m.turnSeconds}s turns` : 'Free play';
+  const retryLabel = (n) => n ? `${n} retr${n === 1 ? 'y' : 'ies'} per turn` : 'No retries';
+  const SIZE_NAMES = { mini: 'Mini (5\u20137)', mid: 'Mid-size (9\u201312)', full: 'Full (15\u00d715)', any: 'Any size' };
+
+  // ---------- boot ----------
+  async function boot() {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    const [cfg, me] = await Promise.all([api('/api/config').catch(() => ({})), api('/api/me').catch(() => ({}))]);
+    S.clientId = cfg.googleClientId; S.user = me.user || null;
+    const q = new URLSearchParams(location.search);
+    if (q.get('signin') === 'failed') S.error = 'Sign-in didn\u2019t work. Try again.';
+    if (q.get('signin')) {
+      const back = localStorage.getItem('xwd_after_signin');
+      localStorage.removeItem('xwd_after_signin');
+      history.replaceState({}, '', back && S.user ? back : '/');
+    }
+    if (S.user) connect();
+    route();
+  }
+
+  function connect() {
+    if (socket) return;
+    socket = io({ transports: ['websocket', 'polling'] });
+    socket.on('match', (m) => {
+      if (S.code !== m.code) return;
+      const prev = S.match;
+      S.match = m; S.skew = m.serverNow - Date.now();
+      if (S.sel && m.filled[S.sel]) { S.sel = null; S.typed = ''; }
+      if (prev && prev.turn !== m.you && m.turn === m.you && m.status === 'active') { buzz(); }
+      render();
+    });
+    socket.on('matches_changed', () => { if (S.view === 'home') loadHome(); });
+    socket.on('connect', () => { if (S.code && S.view === 'match') socket.emit('watch', { code: S.code }); });
+  }
+  const buzz = () => { try { navigator.vibrate && navigator.vibrate([80, 50, 80]); } catch (e) { /* ignore */ } };
+
+  async function route() {
+    const p = location.pathname;
+    S.error = S.error || null;
+    if (!S.user) { S.view = 'signin'; if (p.startsWith('/m/')) localStorage.setItem('xwd_after_signin', p); return render(); }
+    const m = p.match(/^\/m\/([A-Za-z0-9]{4,8})/);
+    if (m) return openMatch(m[1].toUpperCase());
+    if (p === '/new') { S.view = 'new'; S.library = S.library || await api('/api/library').catch(() => null); return render(); }
+    if (p === '/join') { S.view = 'join'; return render(); }
+    S.view = 'home'; S.code = null; S.match = null;
+    render(); loadHome();
+  }
+
+  async function loadHome() {
+    try {
+      const [ms, st] = await Promise.all([api('/api/matches'), api('/api/stats')]);
+      S.matches = ms.matches; S.stats = st;
+    } catch (e) { if (e.status === 401) { S.user = null; } }
+    if (S.view === 'home' || S.view === 'signin') render();
+  }
+
+  async function openMatch(code) {
+    S.code = code; S.sel = null; S.typed = ''; S.invite = null;
+    try {
+      const r = await api('/api/matches/' + code);
+      if (r.invite) { S.invite = r.invite; S.view = 'invite'; S.match = null; return render(); }
+      S.match = r.match; S.skew = r.match.serverNow - Date.now(); S.view = 'match';
+      render();
+      socket && socket.emit('watch', { code });
+    } catch (e) { S.error = e.message; S.view = 'home'; history.replaceState({}, '', '/'); render(); loadHome(); }
+  }
+
+  // ---------- views ----------
+  function header(extra) {
+    return el('header', { class: 'top' }, [
+      el('a', { class: 'brand', href: '/', onclick: (e) => { e.preventDefault(); go('/'); } }, [el('span', { class: 'brand-mark' }), 'Crossword Duel']),
+      extra || null
+    ]);
+  }
+
+  function signinView() {
+    const box = el('div', { class: 'gsi-box' });
+    if (S.clientId) {
+      const sc = document.createElement('script');
+      sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true;
+      sc.onload = () => {
+        try {
+          google.accounts.id.initialize({ client_id: S.clientId, ux_mode: 'redirect', login_uri: location.origin + '/auth/google' });
+          google.accounts.id.renderButton(box, { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with', width: 280 });
+        } catch (e) { /* ignore */ }
+      };
+      document.head.appendChild(sc);
+    }
+    return el('main', { class: 'screen center' }, [
+      el('div', { class: 'hero-grid', 'aria-hidden': 'true' }, heroCells()),
+      el('h1', { class: 'display', text: 'Crossword Duel' }),
+      el('p', { class: 'lede', text: 'Same puzzle. Two players. Every word you get right is worth its length in points. Miss and your turn is over.' }),
+      S.clientId ? box : el('p', { class: 'muted', text: 'Sign-in isn\u2019t set up on this server yet.' }),
+      S.error ? el('p', { class: 'error', text: S.error }) : null,
+      localStorage.getItem('xwd_after_signin') ? el('p', { class: 'muted', text: 'Sign in to accept your invite.' }) : null
+    ]);
+  }
+  function heroCells() {
+    const pat = ['....#', '.#.#.', '.....', '.#.#.', '#....'];
+    const out = [];
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
+      const ch = (pat[r] || '')[c] || '#';
+      out.push(el('div', { class: 'hc' + (ch === '#' ? ' blk' : '') + ((r + c) % 4 === 0 && ch !== '#' ? ' me' : (r * c) % 5 === 3 && ch !== '#' ? ' them' : '') }));
+    }
+    return out;
+  }
+
+  function homeView() {
+    const mine = S.matches || [];
+    const yourTurn = mine.filter(m => m.status === 'active' && m.yourTurn);
+    const theirTurn = mine.filter(m => m.status === 'active' && !m.yourTurn);
+    const waiting = mine.filter(m => m.status === 'waiting');
+    const done = mine.filter(m => m.status === 'done').slice(0, 10);
+    const card = (m) => el('button', { class: 'mcard' + (m.yourTurn ? ' hot' : ''), onclick: () => go('/m/' + m.code) }, [
+      el('div', { class: 'mcard-top' }, [
+        el('b', { text: m.opponent ? 'vs ' + m.opponent : 'Waiting for opponent' }),
+        el('span', { class: 'tag', text: m.status === 'done' ? ({ won: 'Won', lost: 'Lost', draw: 'Draw' })[m.result] : m.yourTurn ? 'Your turn' : m.status === 'waiting' ? 'Invite sent' : 'Their turn' })
+      ]),
+      el('div', { class: 'mcard-sub', text: (m.opponent ? `${m.you} \u2013 ${m.them} \u00b7 ` : `Code ${m.code} \u00b7 `) + modeLabel(m) })
+    ]);
+    const section = (title, list) => list.length ? el('section', {}, [el('h3', { class: 'sec', text: title }), ...list.map(card)]) : null;
+    const st = S.stats;
+    return el('main', { class: 'screen' }, [
+      header(el('button', { class: 'link', text: 'Sign out', onclick: async () => { await api('/auth/logout', { method: 'POST' }); location.href = '/'; } })),
+      el('h2', { class: 'hello', text: `Hi ${S.user.name}` }),
+      st ? el('div', { class: 'statline' }, [stat('Wins', st.wins), stat('Losses', st.losses), stat('Draws', st.draws)]) : null,
+      el('div', { class: 'actions' }, [
+        el('button', { class: 'primary', text: 'New match', onclick: () => go('/new') }),
+        el('button', { class: 'secondary', text: 'Join with a code', onclick: () => go('/join') })
+      ]),
+      S.error ? el('p', { class: 'error', text: S.error }) : null,
+      section('Your turn', yourTurn),
+      section('Waiting on them', theirTurn),
+      section('Invites out', waiting),
+      section('Finished', done),
+      !mine.length ? el('p', { class: 'muted center-text', text: 'No matches yet. Start one and send the link to someone.' }) : null
+    ]);
+  }
+  const stat = (k, v) => el('div', { class: 'stat' }, [el('b', { text: String(v) }), el('span', { text: k })]);
+
+  const NEW = { mode: 'live', turnSeconds: 90, retries: 0, size: 'any' };
+  function newView() {
+    const counts = (S.library && S.library.counts) || {};
+    const seg = (key, opts) => el('div', { class: 'seg' }, opts.map(([v, label, disabled]) => el('button', {
+      class: NEW[key] === v ? 'on' : '', disabled: disabled ? true : null, text: label, onclick: () => { NEW[key] = v; render(); }
+    })));
+    return el('main', { class: 'screen' }, [
+      header(),
+      el('h2', { text: 'New match' }),
+      el('label', { class: 'field-label', text: 'Mode' }),
+      seg('mode', [['live', 'Live (timed turns)'], ['free', 'Free play']]),
+      el('p', { class: 'hint', text: NEW.mode === 'live' ? 'Both of you play at the same time. If the clock runs out, your turn passes.' : 'No clock. Take your turn whenever. Good for playing over a day or two.' }),
+      NEW.mode === 'live' ? el('div', {}, [el('label', { class: 'field-label', text: 'Turn timer' }), seg('turnSeconds', [[30, '30s'], [60, '1m'], [90, '1m30'], [120, '2m'], [180, '3m'], [300, '5m']])]) : null,
+      el('label', { class: 'field-label', text: 'Retries per turn' }),
+      seg('retries', [[0, 'Off'], [1, '1'], [2, '2'], [3, '3']]),
+      el('p', { class: 'hint', text: NEW.retries ? `Miss a word and you can try again, up to ${NEW.retries} time${NEW.retries > 1 ? 's' : ''} in the same turn.` : 'One miss and your turn is over.' }),
+      el('label', { class: 'field-label', text: 'Puzzle size' }),
+      seg('size', [['any', 'Any'], ['mini', `Mini (${counts.mini || 0})`, !counts.mini], ['mid', `Mid (${counts.mid || 0})`, !counts.mid], ['full', `Full (${counts.full || 0})`, !counts.full]]),
+      S.error ? el('p', { class: 'error', text: S.error }) : null,
+      el('button', {
+        class: 'primary big', text: S.busy ? 'Creating\u2026' : 'Create & get invite link', disabled: S.busy || null, onclick: async () => {
+          S.busy = true; S.error = null; render();
+          try { const r = await api('/api/matches', { method: 'POST', body: JSON.stringify(NEW) }); S.busy = false; go('/m/' + r.code); }
+          catch (e) { S.busy = false; S.error = e.message; render(); }
+        }
+      })
+    ]);
+  }
+
+  function joinView() {
+    const inp = el('input', { class: 'code-input', maxlength: '8', placeholder: 'CODE', autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false' });
+    const submit = () => { const c = inp.value.trim().toUpperCase(); if (c) go('/m/' + c); };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    setTimeout(() => inp.focus(), 50);
+    return el('main', { class: 'screen' }, [
+      header(), el('h2', { text: 'Join a match' }), el('p', { class: 'hint', text: 'Type the code your opponent sent you.' }), inp,
+      el('button', { class: 'primary big', text: 'Join', onclick: submit })
+    ]);
+  }
+
+  function inviteView() {
+    const i = S.invite;
+    return el('main', { class: 'screen center' }, [
+      header(),
+      el('h2', { text: `${i.from} challenged you` }),
+      el('div', { class: 'invite-meta' }, [
+        el('div', { text: i.mode === 'live' ? `Live \u00b7 ${i.turnSeconds}s turns` : 'Free play (no clock)' }),
+        el('div', { text: retryLabel(i.retries) }),
+        el('div', { text: SIZE_NAMES[i.size] || '' })
+      ]),
+      S.error ? el('p', { class: 'error', text: S.error }) : null,
+      el('button', {
+        class: 'primary big', text: 'Accept & play', onclick: async () => {
+          try { await api(`/api/matches/${i.code}/join`, { method: 'POST' }); openMatch(i.code); }
+          catch (e) { S.error = e.message; render(); }
+        }
+      }),
+      el('button', { class: 'link', text: 'Not now', onclick: () => go('/') })
+    ]);
+  }
+
+  // ---------- the match ----------
+  const P = () => S.match.puzzle;
+  const entryById = (id) => P().entries.find(e => e.id === id);
+  const cellsOf = (e) => Array.from({ length: e.len }, (_, i) => e.dir === 'across' ? [e.row, e.col + i] : [e.row + i, e.col]);
+  function entryAt(r, c, dir) { return P().entries.find(e => e.dir === dir && cellsOf(e).some(([y, x]) => y === r && x === c)); }
+  function patternOf(e) { return cellsOf(e).map(([r, c]) => (S.match.letters[r][c] || {}).ch || null); }
+  const myTurn = () => S.match && S.match.status === 'active' && S.match.turn === S.match.you;
+  const opp = () => (S.match.you === S.match.p1 ? S.match.p2 : S.match.p1);
+  const nameOf = (uid) => uid === S.match.you ? 'You' : (S.match.names[uid] || 'Opponent');
+
+  function selectEntry(e) {
+    if (!e) return;
+    S.sel = e.id; S.dir = e.dir;
+    const pat = patternOf(e);
+    S.typed = S.match.filled[e.id] ? '' : pat.map(ch => ch || '').join('').length === e.len ? '' : '';
+    render();
+    focusInput();
+  }
+  function focusInput() { setTimeout(() => { const i = document.getElementById('guess'); if (i && myTurn()) i.focus({ preventScroll: true }); }, 30); }
+
+  function tapCell(r, c) {
+    if (P().blocks[r][c]) return;
+    const cur = S.sel && entryById(S.sel);
+    const onCur = cur && cellsOf(cur).some(([y, x]) => y === r && x === c);
+    let dir = onCur ? (S.dir === 'across' ? 'down' : 'across') : S.dir;
+    let e = entryAt(r, c, dir) || entryAt(r, c, dir === 'across' ? 'down' : 'across');
+    // Prefer an unsolved entry through this cell
+    const alt = entryAt(r, c, e && e.dir === 'across' ? 'down' : 'across');
+    if (e && S.match.filled[e.id] && alt && !S.match.filled[alt.id]) e = alt;
+    selectEntry(e);
+  }
+
+  function submitGuess() {
+    const e = S.sel && entryById(S.sel);
+    if (!e || !myTurn()) return;
+    const pat = patternOf(e);
+    // Known letters fill themselves in: what you type goes into the blanks
+    let word = '', k = 0;
+    const typed = S.typed.toUpperCase().replace(/[^A-Z]/g, '');
+    const full = typed.length === e.len;
+    for (let i = 0; i < e.len; i++) word += full ? typed[i] : (pat[i] || typed[k++] || '');
+    if (word.length !== e.len) { toast(`Needs ${e.len} letters`, 'warn'); return; }
+    S.busy = true;
+    socket.emit('guess', { code: S.code, entry: e.id, word }, (r) => {
+      S.busy = false;
+      if (!r || !r.ok) { toast((r && r.error) || 'Try again', 'warn'); return; }
+      S.typed = '';
+      if (r.result === 'correct') { toast(`+${r.points}! ${e.num}-${e.dir === 'across' ? 'Across' : 'Down'}`, 'good'); S.sel = null; }
+      else if (r.result === 'retry') { toast(`Nope. ${r.left} retr${r.left === 1 ? 'y' : 'ies'} left`, 'bad'); focusInput(); }
+      else { toast('Wrong. Turn over.', 'bad'); S.sel = null; }
+      render();
+    });
+  }
+
+  function timerText() {
+    const m = S.match;
+    if (!m.deadline || m.status !== 'active') return '';
+    const s = Math.max(0, Math.ceil((m.deadline - (Date.now() + S.skew)) / 1000));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+  setInterval(() => { const n = document.getElementById('clock'); if (n && S.match) { n.textContent = timerText(); const s = (S.match.deadline - (Date.now() + S.skew)) / 1000; n.classList.toggle('low', s < 10); } }, 250);
+
+  function scoreboard() {
+    const m = S.match, o = opp();
+    const box = (uid, cls) => el('div', { class: 'sb ' + cls + (m.status === 'active' && m.turn === uid ? ' turn' : '') }, [
+      el('div', { class: 'sb-name', text: uid ? nameOf(uid) : 'Waiting\u2026' }),
+      el('div', { class: 'sb-pts', text: String((m.scores || {})[uid] || 0) })
+    ]);
+    return el('div', { class: 'scoreboard' }, [
+      box(m.you, 'me'),
+      el('div', { class: 'sb-mid' }, [
+        m.status === 'active' && m.deadline ? el('div', { id: 'clock', class: 'clock', text: timerText() }) : null,
+        el('div', { class: 'sb-left', text: `${m.remaining} pts left` })
+      ]),
+      box(o, 'them')
+    ]);
+  }
+
+  function gridView() {
+    const m = S.match, p = P();
+    const sel = S.sel && entryById(S.sel);
+    const selCells = new Set(sel ? cellsOf(sel).map(([r, c]) => r + ',' + c) : []);
+    const pat = sel ? patternOf(sel) : null;
+    // Preview what's being typed into the blanks
+    const preview = {};
+    if (sel && myTurn()) {
+      const typed = S.typed.toUpperCase().replace(/[^A-Z]/g, '');
+      const full = typed.length === sel.len;
+      let k = 0;
+      cellsOf(sel).forEach(([r, c], i) => { const ch = full ? typed[i] : (pat[i] ? null : typed[k++]); if (ch && !pat[i]) preview[r + ',' + c] = ch; if (full && ch && pat[i] && ch !== pat[i]) preview[r + ',' + c] = ch; });
+    }
+    const g = el('div', { class: 'grid', style: `grid-template-columns: repeat(${p.width}, 1fr); --n:${Math.max(p.width, p.height)}` });
+    for (let r = 0; r < p.height; r++) for (let c = 0; c < p.width; c++) {
+      if (p.blocks[r][c]) { g.appendChild(el('div', { class: 'cell blk' })); continue; }
+      const L = m.letters[r][c];
+      const sol = m.solution && !L ? m.solution[r][c] : null;
+      const key = r + ',' + c;
+      const who = L ? (L.by === 'both' ? 'both' : L.by === m.you ? 'me' : 'them') : '';
+      g.appendChild(el('div', {
+        class: 'cell' + (selCells.has(key) ? ' sel' : '') + (who ? ' ' + who : '') + (preview[key] ? ' ghost' : '') + (sol ? ' sol' : ''),
+        onclick: () => tapCell(r, c)
+      }, [
+        p.numbers[r][c] ? el('span', { class: 'num', text: String(p.numbers[r][c]) }) : null,
+        el('span', { class: 'ch', text: preview[key] || (L && L.ch) || sol || '' })
+      ]));
+    }
+    return g;
+  }
+
+  function entryBar() {
+    const m = S.match;
+    const e = S.sel && entryById(S.sel);
+    if (m.status !== 'active') return null;
+    if (!myTurn()) return el('div', { class: 'bar wait' }, [el('div', { class: 'bar-clue', text: `${nameOf(m.turn)}\u2019s turn\u2026` }), e ? el('div', { class: 'bar-sub', text: `${e.num}-${e.dir === 'across' ? 'Across' : 'Down'}: ${e.clue}` }) : null]);
+    if (!e) return el('div', { class: 'bar' }, [el('div', { class: 'bar-clue', text: 'Your turn: tap a square or a clue.' }), retriesPill()]);
+    if (m.filled[e.id]) return el('div', { class: 'bar' }, [el('div', { class: 'bar-clue', text: `${e.num}-${e.dir === 'across' ? 'Across' : 'Down'}: ${e.clue}` }), el('div', { class: 'bar-sub', text: `Solved by ${nameOf(m.filled[e.id])}` })]);
+    const pat = patternOf(e);
+    const blanks = pat.filter(x => !x).length;
+    const inp = el('input', { id: 'guess', class: 'guess', value: S.typed, maxlength: String(e.len), autocapitalize: 'characters', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'send', placeholder: pat.map(x => x || '_').join(' ') });
+    inp.addEventListener('input', () => { S.typed = inp.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, e.len); updateGridPreview(); });
+    inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') submitGuess(); });
+    return el('div', { class: 'bar' }, [
+      el('div', { class: 'bar-clue' }, [el('b', { text: `${e.num}-${e.dir === 'across' ? 'Across' : 'Down'} (${e.len}) ` }), e.clue]),
+      el('div', { class: 'bar-sub', text: `Worth ${e.len} points. ` + (blanks < e.len ? `Type the ${blanks} missing letter${blanks === 1 ? '' : 's'}, or the whole word.` : 'Type the whole word.') }),
+      el('div', { class: 'bar-row' }, [inp, el('button', { class: 'primary', text: 'Submit', disabled: S.busy || null, onclick: submitGuess })]),
+      retriesPill()
+    ]);
+  }
+  function updateGridPreview() {
+    // Light re-render of just the grid so the keyboard stays open
+    const old = document.querySelector('.grid');
+    if (old) old.replaceWith(gridView());
+  }
+  function retriesPill() {
+    const m = S.match;
+    if (!m.retries || !myTurn()) return null;
+    return el('div', { class: 'retries', text: `${m.retriesLeft} of ${m.retries} retr${m.retries === 1 ? 'y' : 'ies'} left this turn` });
+  }
+
+  function clueLists() {
+    const m = S.match;
+    const list = (dir) => el('div', { class: 'clues' }, [
+      el('h4', { text: dir === 'across' ? 'Across' : 'Down' }),
+      ...P().entries.filter(e => e.dir === dir).map(e => {
+        const by = m.filled[e.id];
+        return el('button', { class: 'clue' + (S.sel === e.id ? ' on' : '') + (by ? ' done ' + (by === m.you ? 'me' : 'them') : ''), onclick: () => selectEntry(e) }, [
+          el('span', { class: 'cn', text: String(e.num) }), el('span', { class: 'ct', text: e.clue }), el('span', { class: 'cl', text: String(e.len) })
+        ]);
+      })
+    ]);
+    return el('div', { class: 'cluecols' }, [list('across'), list('down')]);
+  }
+
+  function logLines() {
+    const m = S.match;
+    const label = (id) => { const e = entryById(id); return e ? `${e.num}-${e.dir === 'across' ? 'Across' : 'Down'}` : id; };
+    const lines = m.log.slice().reverse().slice(0, 6).map(l => {
+      const who = nameOf(l.by);
+      const t = { start: `${who} ${l.by === m.you ? 'go' : 'goes'} first.`, correct: `${who} solved ${label(l.entry)} (+${l.points})`, retry: `${who} missed ${label(l.entry)}, retrying`, wrong: `${who} missed ${label(l.entry)}. Turn over.`, pass: `${who} passed.`, timeout: `${who} ran out of time.`, end: l.reason === 'resigned' ? `${who} resigned.` : 'Puzzle complete!' }[l.kind];
+      return t ? el('li', { text: t }) : null;
+    });
+    return el('ul', { class: 'log' }, lines);
+  }
+
+  function waitingView() {
+    const m = S.match;
+    const link = location.origin + '/m/' + m.code;
+    return el('main', { class: 'screen center' }, [
+      header(),
+      el('h2', { text: 'Invite your opponent' }),
+      el('p', { class: 'hint', text: 'Send them this link. The match starts the moment they accept.' }),
+      el('div', { class: 'invite-code', text: m.code }),
+      el('div', { class: 'invite-link', text: link }),
+      el('div', { class: 'actions' }, [
+        navigator.share ? el('button', { class: 'primary', text: 'Share link', onclick: () => navigator.share({ title: 'Crossword Duel', text: `${S.user.name} challenged you to a crossword duel`, url: link }).catch(() => {}) }) : null,
+        el('button', { class: 'secondary', text: 'Copy link', onclick: () => { navigator.clipboard.writeText(link).then(() => toast('Copied', 'good')); } })
+      ]),
+      el('div', { class: 'invite-meta' }, [el('div', { text: modeLabel(m) }), el('div', { text: retryLabel(m.retries) }), el('div', { text: SIZE_NAMES[m.puzzle.size] })]),
+      el('button', { class: 'link', text: 'Cancel invite', onclick: async () => { await api('/api/matches/' + m.code, { method: 'DELETE' }).catch(() => {}); go('/'); } })
+    ]);
+  }
+
+  function matchView() {
+    const m = S.match;
+    if (m.status === 'waiting') return waitingView();
+    const banner = m.status === 'done' ? el('div', { class: 'banner ' + (m.winner === m.you ? 'win' : m.winner ? 'lose' : 'draw') }, [
+      el('div', { class: 'banner-big', text: m.winner === m.you ? 'You win!' : m.winner ? `${nameOf(m.winner)} wins` : 'It\u2019s a draw' }),
+      el('div', { text: `${m.scores[m.you] || 0} \u2013 ${m.scores[opp()] || 0}` })
+    ]) : null;
+    return el('main', { class: 'screen game' }, [
+      header(el('span', { class: 'mode-pill', text: modeLabel(m) + (m.retries ? ` \u00b7 ${m.retries} retr${m.retries === 1 ? 'y' : 'ies'}` : '') })),
+      scoreboard(),
+      banner,
+      entryBar(),
+      gridView(),
+      m.status === 'active' && myTurn() ? el('div', { class: 'turn-actions' }, [el('button', { class: 'link', text: 'Pass my turn', onclick: () => socket.emit('pass', { code: S.code }, () => { S.sel = null; render(); }) })]) : null,
+      clueLists(),
+      logLines(),
+      el('div', { class: 'foot' }, [
+        el('span', { class: 'muted', text: `${P().title} \u00b7 ${P().author}${P().license && P().license !== 'Original' ? ' \u00b7 ' + P().license : ''}` }),
+        m.status === 'active' ? el('button', { class: 'link danger', text: 'Resign', onclick: () => { if (confirm('Resign this match? Your opponent wins.')) socket.emit('resign', { code: S.code }); } }) : el('button', { class: 'primary', text: 'New match', onclick: () => go('/new') })
+      ])
+    ]);
+  }
+
+  function render() {
+    const active = document.activeElement && document.activeElement.id === 'guess';
+    root.innerHTML = '';
+    const v = { loading: () => el('main', { class: 'screen center' }, [el('p', { class: 'muted', text: 'Loading\u2026' })]), signin: signinView, home: homeView, new: newView, join: joinView, invite: inviteView, match: () => S.match ? matchView() : null }[S.view];
+    const node = v && v();
+    if (node) root.appendChild(node);
+    if (S.flash) root.appendChild(el('div', { class: 'toast ' + (S.flash.kind || ''), text: S.flash.text }));
+    if (active) focusInput();
+  }
+
+  boot();
+})();

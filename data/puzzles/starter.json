@@ -1,0 +1,24 @@
+[
+  {
+    "id": "starter-001",
+    "title": "Starter Mini #1",
+    "author": "Crossword Duel",
+    "license": "Original",
+    "grid": ["##SEA", "#STAR", "GOOSE", "ACRE#", "SKY##"],
+    "clues": {
+      "SEA": "Big body of salt water", "STAR": "Hollywood celebrity", "GOOSE": "Honking bird", "ACRE": "Farm measure", "SKY": "Where clouds float",
+      "GAS": "Fill-up at the pump", "SOCK": "Laundry item that vanishes in the dryer", "STORY": "Bedtime tale", "EASE": "Comfort", "ARE": "\"You ___ here\" (map phrase)"
+    }
+  },
+  {
+    "id": "starter-002",
+    "title": "Starter Mini #2",
+    "author": "Crossword Duel",
+    "license": "Original",
+    "grid": ["ADD##", "CARD#", "TRAIL", "#TIME", "##NET"],
+    "clues": {
+      "ADD": "Do some math", "CARD": "Birthday greeting", "TRAIL": "Hiking path", "TIME": "What a clock tells", "NET": "Hockey goal's mesh",
+      "ACT": "Part of a play", "DART": "Pub game projectile", "DRAIN": "Hole in the sink", "DIME": "Ten-cent coin", "LET": "Allow"
+    }
+  }
+]
