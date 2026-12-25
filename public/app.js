@@ -8,6 +8,8 @@
   let socket = null;
 
   // ---------- helpers ----------
+  // Old Samsung browsers lack Array.prototype.flat
+  function flatten(a) { return a.reduce((o, x) => o.concat(Array.isArray(x) ? flatten(x) : [x]), []); }
   function el(tag, attrs, kids) {
     const n = document.createElement(tag);
     Object.entries(attrs || {}).forEach(([k, v]) => {
@@ -18,7 +20,7 @@
       else if (k === 'style') n.setAttribute('style', v);
       else n.setAttribute(k, v === true ? '' : v);
     });
-    (Array.isArray(kids) ? kids : [kids]).flat().forEach(k => { if (k == null || k === false) return; n.appendChild(typeof k === 'string' ? document.createTextNode(k) : k); });
+    flatten(Array.isArray(kids) ? kids : [kids]).forEach(k => { if (k == null || k === false) return; n.appendChild(typeof k === 'string' ? document.createTextNode(k) : k); });
     return n;
   }
   const api = async (url, opts) => {
@@ -308,7 +310,7 @@
       el('button', {
         class: 'primary big', text: S.busy ? 'Creating\u2026' : NEW.opponent ? 'Send challenge' : 'Create & get invite link', disabled: S.busy || null, onclick: async () => {
           S.busy = true; S.error = null; render();
-          try { const body = { ...NEW, opponent: NEW.opponent ? NEW.opponent.id : null }; const r = await api('/api/matches', { method: 'POST', body: JSON.stringify(body) }); S.busy = false; NEW.opponent = null; go('/m/' + r.code); }
+          try { const body = Object.assign({}, NEW, { opponent: NEW.opponent ? NEW.opponent.id : null }); const r = await api('/api/matches', { method: 'POST', body: JSON.stringify(body) }); S.busy = false; NEW.opponent = null; go('/m/' + r.code); }
           catch (e) { S.busy = false; S.error = e.message; render(); }
         }
       })
@@ -405,7 +407,7 @@
     const m = S.match;
     if (!m.deadline || m.status !== 'active') return '';
     const s = Math.max(0, Math.ceil((m.deadline - (Date.now() + S.skew)) / 1000));
-    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    return Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60);
   }
   setInterval(() => { const n = document.getElementById('clock'); if (n && S.match) { n.textContent = timerText(); const s = (S.match.deadline - (Date.now() + S.skew)) / 1000; n.classList.toggle('low', s < 10); } }, 250);
 
