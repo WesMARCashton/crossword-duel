@@ -288,7 +288,7 @@
   }
   const stat = (k, v) => el('div', { class: 'stat' }, [el('b', { text: String(v) }), el('span', { text: k })]);
 
-  const NEW = { mode: 'live', turnSeconds: 90, retries: 0, size: 'any' };
+  const NEW = { mode: 'free', turnSeconds: 90, retries: 0, size: 'full' };
   function newView() {
     const counts = (S.library && S.library.counts) || {};
     const seg = (key, opts) => el('div', { class: 'seg' }, opts.map(([v, label, disabled]) => el('button', {
