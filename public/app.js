@@ -65,6 +65,7 @@
       if (prev && prev.turn !== m.you && m.turn === m.you && m.status === 'active') { buzz(); }
       render();
     });
+    socket.on('match_deleted', (d) => { if (S.code === d.code) { toast(`${d.by} deleted this match`, 'warn'); go('/'); } });
     socket.on('matches_changed', () => { if (S.view === 'home') loadHome(); if (S.view === 'match' && S.match && S.match.status === 'done') refreshMatch(); });
     document.addEventListener('visibilitychange', () => socket.emit('visible', !document.hidden));
     socket.on('connect', () => { socket.emit('visible', !document.hidden); if (S.code && S.view === 'match') socket.emit('watch', { code: S.code }); });
@@ -345,7 +346,8 @@
           catch (e) { S.error = e.message; render(); }
         }
       }),
-      el('button', { class: 'link', text: 'Not now', onclick: () => go('/') })
+      el('button', { class: 'link', text: 'Not now', onclick: () => go('/') }),
+      el('button', { class: 'link danger', text: 'Decline', onclick: async () => { await api('/api/matches/' + i.code, { method: 'DELETE' }).catch(() => {}); go('/'); } })
     ]);
   }
 
@@ -566,6 +568,13 @@
       el('div', { class: 'foot' }, [
         el('span', { class: 'muted' }, [`${P().title} \u00b7 ${P().author}`, P().source ? el('a', { href: P().source, target: '_blank', rel: 'noopener', text: ` \u00b7 ${P().license}` }) : (P().license && P().license !== 'Original' ? ' \u00b7 ' + P().license : '')]),
         m.status === 'active' ? el('button', { class: 'link danger', text: 'Resign', onclick: () => { if (confirm('Resign this match? Your opponent wins.')) socket.emit('resign', { code: S.code }); } }) : el('button', { class: 'primary', text: 'New match', onclick: () => go('/new') })
+      ]),
+      el('div', { class: 'foot' }, [
+        el('span'),
+        el('button', { class: 'link danger', text: 'Delete match', onclick: async () => {
+          if (!confirm('Delete this match for both players? It won\u2019t count in anyone\u2019s stats. This can\u2019t be undone.')) return;
+          try { await api('/api/matches/' + S.code, { method: 'DELETE' }); toast('Match deleted', 'good'); go('/'); } catch (e) { toast(e.message, 'warn'); }
+        } })
       ])
     ]);
   }

@@ -340,10 +340,23 @@ app.post('/api/matches/:code/join', Auth.requireUser, async (req, res) => {
   res.json({ ok: true, code });
 });
 
+// Delete a match (either player, any status) or decline a challenge sent to you.
+// Deleted matches disappear from both players' lists, stats and the leaderboard.
 app.delete('/api/matches/:code', Auth.requireUser, async (req, res) => {
-  // Cancel an invite nobody has accepted yet
-  const r = await pool.query(`DELETE FROM matches WHERE code = $1 AND p1 = $2 AND status = 'waiting'`, [String(req.params.code).toUpperCase(), req.user.id]);
-  res.json({ ok: r.rowCount > 0 });
+  const code = String(req.params.code).toUpperCase();
+  const out = await withLock(code, async () => {
+    const m = await loadMatch(code);
+    const uid = req.user.id;
+    if (!m) return { ok: false, status: 404, error: 'Match not found.' };
+    if (m.p1 !== uid && m.p2 !== uid && m.invitee !== uid) return { ok: false, status: 403, error: 'Not your match.' };
+    await pool.query('DELETE FROM matches WHERE code = $1', [code]);
+    clearTimeout(timers.get(code)); timers.delete(code);
+    io.to('m:' + code).emit('match_deleted', { code, by: req.user.name });
+    [m.p1, m.p2, m.invitee].filter(Boolean).forEach(u => io.to('u:' + u).emit('matches_changed'));
+    return { ok: true };
+  });
+  if (!out.ok) return res.status(out.status).json({ error: out.error });
+  res.json({ ok: true });
 });
 
 app.get('/api/matches/:code', Auth.requireUser, async (req, res) => {
