@@ -10,13 +10,13 @@ const LOG_KEEP = 60;
 
 function sanitizeSettings(b) {
   b = b || {};
-  const mode = b.mode === 'free' ? 'free' : 'live';
+  const mode = b.mode === 'free' ? 'free' : b.mode === 'solo' ? 'solo' : 'live';
   const t = parseInt(b.turnSeconds, 10);
   const r = parseInt(b.retries, 10);
   return {
     mode,
     turnSeconds: mode === 'live' ? (TURN_OPTIONS.includes(t) ? t : 90) : null,
-    retries: r >= 0 && r <= MAX_RETRIES ? r : 0,
+    retries: mode === 'solo' ? 0 : (r >= 0 && r <= MAX_RETRIES ? r : 0),
     size: ['mini', 'mid', 'full', 'any'].includes(b.size) ? b.size : 'any'
   };
 }
@@ -29,6 +29,31 @@ function startTurn(m, uid, now) {
   m.state.turn = uid;
   m.state.turnStartedAt = now;
   m.state.retriesLeft = m.retries;
+}
+
+// Solo: one player, no turns, unlimited guesses. Time counts only while you're actually playing
+// (gaps over 2 minutes between moves count as 2 minutes).
+const IDLE_CAP = 2 * 60 * 1000;
+function beginSolo(m, now) {
+  m.status = 'active';
+  m.state.scores = { [m.p1]: 0 };
+  m.state.turn = m.p1;
+  m.state.mistakes = 0;
+  m.state.activeMs = 0;
+  m.state.lastActive = now;
+  log(m, { t: now, kind: 'start', by: m.p1 });
+}
+function tickSolo(m, now) {
+  if (m.mode !== 'solo') return;
+  m.state.activeMs = (m.state.activeMs || 0) + Math.min(IDLE_CAP, Math.max(0, now - (m.state.lastActive || now)));
+  m.state.lastActive = now;
+}
+function giveUp(m, uid, now) {
+  if (m.mode !== 'solo' || m.status !== 'active' || uid !== m.p1) return { ok: false, error: 'Can\u2019t end this one.' };
+  tickSolo(m, now);
+  m.status = 'done'; m.state.gaveUp = true; m.finishedAt = now;
+  log(m, { t: now, kind: 'end', reason: 'gaveup', by: uid });
+  return { ok: true };
 }
 
 function begin(m, now) {
@@ -52,6 +77,11 @@ function finishIfDone(m, now) {
   const p = Puzzles.get(m.puzzleId);
   if (!p) return false;
   if (p.entries.every(e => m.state.filled[e.id])) {
+    if (m.mode === 'solo') {
+      m.status = 'done'; m.winner = null; m.finishedAt = now;
+      log(m, { t: now, kind: 'end', reason: 'solved' });
+      return true;
+    }
     const a = m.state.scores[m.p1] || 0, b = m.state.scores[m.p2] || 0;
     m.status = 'done';
     m.winner = a === b ? null : a > b ? m.p1 : m.p2;
@@ -82,6 +112,7 @@ function guess(m, uid, entryId, word, now) {
   if (m.state.filled[e.id]) return { ok: false, error: 'That one\u2019s already solved.' };
   const w = normalise(word);
   if (w.length !== e.len) return { ok: false, error: `That answer needs ${e.len} letters.` };
+  tickSolo(m, now);
   if (w === e.answer) {
     // You only score the letters that weren't already on the board
     const owners = m.state.cells || (m.state.cells = {});
@@ -96,8 +127,13 @@ function guess(m, uid, entryId, word, now) {
     const solved = m.state.solved || (m.state.solved = {});
     solved[uid] = (solved[uid] || 0) + 1;
     autoComplete(m, p);
-    if (!finishIfDone(m, now)) startTurn(m, other(m, uid), now);
+    if (!finishIfDone(m, now) && m.mode !== 'solo') startTurn(m, other(m, uid), now);
     return { ok: true, result: 'correct', points: pts };
+  }
+  if (m.mode === 'solo') {
+    m.state.mistakes = (m.state.mistakes || 0) + 1;
+    log(m, { t: now, kind: 'miss', by: uid, entry: e.id });
+    return { ok: true, result: 'miss', mistakes: m.state.mistakes };
   }
   if (m.state.retriesLeft > 0) {
     m.state.retriesLeft--;
@@ -110,6 +146,7 @@ function guess(m, uid, entryId, word, now) {
 }
 
 function pass(m, uid, now) {
+  if (m.mode === 'solo') return { ok: false, error: 'No turns in solo.' };
   if (m.status !== 'active' || m.state.turn !== uid) return { ok: false, error: 'Not your turn.' };
   log(m, { t: now, kind: 'pass', by: uid });
   startTurn(m, other(m, uid), now);
@@ -125,6 +162,7 @@ function timeout(m, now) {
 }
 
 function resign(m, uid, now) {
+  if (m.mode === 'solo') return giveUp(m, uid, now);
   if (m.status !== 'active' || (uid !== m.p1 && uid !== m.p2)) return { ok: false, error: 'Can\u2019t resign this match.' };
   m.status = 'done';
   m.winner = other(m, uid);
@@ -156,8 +194,9 @@ function view(m, names, forUid) {
     deadline: deadline(m),
     serverNow: Date.now(),
     log: m.state.log.slice(-20),
+    solo: m.mode === 'solo' ? { mistakes: m.state.mistakes || 0, activeMs: m.state.activeMs || 0, lastActive: m.state.lastActive || null, gaveUp: !!m.state.gaveUp } : null,
     remaining: p ? (() => { const k = revealedCells(m); let n = 0; p.grid.forEach((row, r) => row.split('').forEach((ch, c) => { if (ch !== '#' && !k.has(r + ',' + c)) n++; })); return n; })() : 0
   };
 }
 
-module.exports = { sanitizeSettings, newState, begin, guess, pass, timeout, resign, view, deadline, other, TURN_OPTIONS, MAX_RETRIES };
+module.exports = { beginSolo, giveUp, tickSolo, sanitizeSettings, newState, begin, guess, pass, timeout, resign, view, deadline, other, TURN_OPTIONS, MAX_RETRIES };

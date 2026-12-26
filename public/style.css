@@ -162,3 +162,6 @@ h1, h2, h3 { font-family: Fraunces, Georgia, serif; margin: 4px 0; letter-spacin
 .h2h-score { font-family: Fraunces, Georgia, serif; font-size: 30px; font-weight: 800; }
 .banner-sub { font-size: 13px; color: var(--ink-2); margin: 4px 0 8px; }
 .banner .primary { margin-top: 6px; }
+.mcard.solo { border-style: dashed; }
+.scoreboard.solo .sb.them .sb-pts { color: var(--bad); }
+.scoreboard.solo .sb.me .sb-pts { color: var(--ink); font-variant-numeric: tabular-nums; }

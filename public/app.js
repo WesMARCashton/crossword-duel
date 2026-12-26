@@ -32,7 +32,8 @@
   const go = (path) => { if (location.pathname !== path) history.pushState({}, '', path); route(); };
   window.addEventListener('popstate', () => route());
   const toast = (text, kind) => { S.flash = { text, kind, at: Date.now() }; render(); setTimeout(() => { if (S.flash && Date.now() - S.flash.at > 2400) { S.flash = null; render(); } }, 2600); };
-  const modeLabel = (m) => m.mode === 'live' ? `Live \u00b7 ${m.turnSeconds}s turns` : 'Free play';
+  const modeLabel = (m) => m.mode === 'solo' ? 'Solo' : m.mode === 'live' ? `Live \u00b7 ${m.turnSeconds}s turns` : 'Free play';
+  const fmtTime = (ms) => { const t = Math.floor((ms || 0) / 1000), h = Math.floor(t / 3600), mi = Math.floor(t % 3600 / 60), se = t % 60; return (h ? h + ':' + (mi < 10 ? '0' : '') : '') + mi + ':' + (se < 10 ? '0' : '') + se; };
   const retryLabel = (n) => n ? `${n} retr${n === 1 ? 'y' : 'ies'} per turn` : 'No retries';
   const SIZE_NAMES = { mini: 'Mini (5\u20137)', mid: 'Mid-size (9\u201312)', full: 'Full (15\u00d715)', any: 'Any size' };
 
@@ -189,12 +190,17 @@
 
   function homeView() {
     const mine = S.matches || [];
-    const yourTurn = mine.filter(m => m.status === 'active' && m.yourTurn);
-    const theirTurn = mine.filter(m => m.status === 'active' && !m.yourTurn);
+    const yourTurn = mine.filter(m => m.status === 'active' && m.yourTurn && !m.solo);
+    const theirTurn = mine.filter(m => m.status === 'active' && !m.yourTurn && !m.solo);
     const waiting = mine.filter(m => m.status === 'waiting');
     const done = mine.filter(m => m.status === 'done').slice(0, 10);
     const challenges = mine.filter(m => m.status === 'challenge');
-    const card = (m) => el('button', { class: 'mcard' + (m.yourTurn || m.status === 'challenge' ? ' hot' : ''), onclick: () => go('/m/' + m.code) }, [
+    const solos = mine.filter(m => m.solo && m.status === 'active');
+    const soloCard = (m) => el('button', { class: 'mcard solo', onclick: () => go('/m/' + m.code) }, [
+      el('div', { class: 'mcard-top' }, [el('b', { text: 'Solo puzzle' }), el('span', { class: 'tag', text: m.status === 'done' ? (m.gaveUp ? 'Ended' : 'Solved') : 'In progress' })]),
+      el('div', { class: 'mcard-sub', text: `${fmtTime(m.activeMs)} \u00b7 ${m.mistakes} mistake${m.mistakes === 1 ? '' : 's'}` })
+    ]);
+    const card = (m) => m.solo ? soloCard(m) : el('button', { class: 'mcard' + (m.yourTurn || m.status === 'challenge' ? ' hot' : ''), onclick: () => go('/m/' + m.code) }, [
       el('div', { class: 'mcard-top' }, [
         el('b', { text: m.status === 'challenge' ? `${m.opponent} ${m.rematch ? 'wants a rematch' : 'challenged you'}` : m.opponent ? 'vs ' + m.opponent : 'Waiting for opponent' }),
         el('span', { class: 'tag', text: m.status === 'challenge' ? 'Accept?' : m.status === 'done' ? ({ won: 'Won', lost: 'Lost', draw: 'Draw' })[m.result] : m.yourTurn ? 'Your turn' : m.status === 'waiting' ? (m.invitee ? 'Challenge sent' : 'Invite sent') : 'Their turn' })
@@ -219,6 +225,7 @@
       S.error ? el('p', { class: 'error', text: S.error }) : null,
       section('Challenges', challenges),
       section('Your turn', yourTurn),
+      section('Solo in progress', solos),
       section('Waiting on them', theirTurn),
       section('Invites out', waiting),
       section('Finished', done),
@@ -253,6 +260,11 @@
       !st ? el('p', { class: 'muted', text: 'Loading\u2026' }) : el('div', {}, [
         statsBlock(st),
         st.bestWord ? el('div', { class: 'bestword' }, [el('span', { text: 'Biggest word: ' }), el('b', { text: st.bestWord.word }), el('span', { text: ` (+${st.bestWord.pts})` })]) : null,
+        st.solo ? el('div', {}, [
+          el('h3', { class: 'sec', text: 'Solo' }),
+          el('div', { class: 'statgrid' }, [stat('Solved', st.solo.finished), stat('Ended early', st.solo.endedEarly), stat('Avg mistakes', st.solo.avgMistakes),
+            stat('Best mini', st.solo.best.mini != null ? fmtTime(st.solo.best.mini) : '\u2013'), stat('Best mid', st.solo.best.mid != null ? fmtTime(st.solo.best.mid) : '\u2013'), stat('Best full', st.solo.best.full != null ? fmtTime(st.solo.best.full) : '\u2013')])
+        ]) : null,
         el('h3', { class: 'sec', text: 'Head to head' }),
         st.vs && st.vs.length ? el('div', {}, st.vs.map(v => el('button', { class: 'row', onclick: () => go('/p/' + v.id) }, [el('b', { text: v.name }), el('span', { text: `${v.w}\u2013${v.l}${v.d ? '\u2013' + v.d : ''}` })]))) : el('p', { class: 'muted', text: 'Finish a match to start your record.' })
       ])
@@ -299,19 +311,21 @@
       el('h2', { text: NEW.opponent ? `Challenge ${NEW.opponent.name}` : 'New match' }),
       NEW.opponent ? el('div', { class: 'hint' }, [`They\u2019ll get a notification and can accept from their home screen. `, el('button', { class: 'link', text: 'Use an invite link instead', onclick: () => { NEW.opponent = null; render(); } })]) : null,
       el('label', { class: 'field-label', text: 'Mode' }),
-      seg('mode', [['live', 'Live (timed turns)'], ['free', 'Free play']]),
-      el('p', { class: 'hint', text: NEW.mode === 'live' ? 'Both of you play at the same time. If the clock runs out, your turn passes.' : 'No clock. Take your turn whenever. Good for playing over a day or two.' }),
+      seg('mode', NEW.opponent ? [['free', 'Free play'], ['live', 'Live (timed turns)']] : [['free', 'Free play'], ['live', 'Live (timed turns)'], ['solo', 'Solo']]),
+      el('p', { class: 'hint', text: NEW.mode === 'solo' ? 'Just you and the puzzle. No turns, unlimited guesses. Wrong answers count as mistakes. Your time only runs while you\u2019re playing.' : NEW.mode === 'live' ? 'Both of you play at the same time. If the clock runs out, your turn passes.' : 'No clock. Take your turn whenever. Good for playing over a day or two.' }),
       NEW.mode === 'live' ? el('div', {}, [el('label', { class: 'field-label', text: 'Turn timer' }), seg('turnSeconds', [[30, '30s'], [60, '1m'], [90, '1m30'], [120, '2m'], [180, '3m'], [300, '5m']])]) : null,
-      el('label', { class: 'field-label', text: 'Retries per turn' }),
-      seg('retries', [[0, 'Off'], [1, '1'], [2, '2'], [3, '3']]),
-      el('p', { class: 'hint', text: NEW.retries ? `Miss a word and you can try again, up to ${NEW.retries} time${NEW.retries > 1 ? 's' : ''} in the same turn.` : 'One miss and your turn is over.' }),
+      NEW.mode !== 'solo' ? el('div', {}, [
+        el('label', { class: 'field-label', text: 'Retries per turn' }),
+        seg('retries', [[0, 'Off'], [1, '1'], [2, '2'], [3, '3']]),
+        el('p', { class: 'hint', text: NEW.retries ? `Miss a word and you can try again, up to ${NEW.retries} time${NEW.retries > 1 ? 's' : ''} in the same turn.` : 'One miss and your turn is over.' })
+      ]) : null,
       el('label', { class: 'field-label', text: 'Puzzle size' }),
       seg('size', [['any', 'Any'], ['mini', `Mini (${counts.mini || 0})`, !counts.mini], ['mid', `Mid (${counts.mid || 0})`, !counts.mid], ['full', `Full (${counts.full || 0})`, !counts.full]]),
       S.error ? el('p', { class: 'error', text: S.error }) : null,
       el('button', {
-        class: 'primary big', text: S.busy ? 'Creating\u2026' : NEW.opponent ? 'Send challenge' : 'Create & get invite link', disabled: S.busy || null, onclick: async () => {
+        class: 'primary big', text: S.busy ? 'Creating\u2026' : NEW.mode === 'solo' ? 'Start solo puzzle' : NEW.opponent ? 'Send challenge' : 'Create & get invite link', disabled: S.busy || null, onclick: async () => {
           S.busy = true; S.error = null; render();
-          try { const body = Object.assign({}, NEW, { opponent: NEW.opponent ? NEW.opponent.id : null }); const r = await api('/api/matches', { method: 'POST', body: JSON.stringify(body) }); S.busy = false; NEW.opponent = null; go('/m/' + r.code); }
+          try { const body = Object.assign({}, NEW, { opponent: NEW.opponent && NEW.mode !== 'solo' ? NEW.opponent.id : null }); const r = await api('/api/matches', { method: 'POST', body: JSON.stringify(body) }); S.busy = false; NEW.opponent = null; go('/m/' + r.code); }
           catch (e) { S.busy = false; S.error = e.message; render(); }
         }
       })
@@ -399,6 +413,7 @@
       if (!r || !r.ok) { toast((r && r.error) || 'Try again', 'warn'); return; }
       S.typed = '';
       if (r.result === 'correct') { toast(`+${r.points}! ${e.num}-${e.dir === 'across' ? 'Across' : 'Down'}`, 'good'); S.sel = null; }
+      else if (r.result === 'miss') { toast(`Not it. Mistake #${r.mistakes}`, 'bad'); focusInput(); }
       else if (r.result === 'retry') { toast(`Nope. ${r.left} retr${r.left === 1 ? 'y' : 'ies'} left`, 'bad'); focusInput(); }
       else { toast('Wrong. Turn over.', 'bad'); S.sel = null; }
       render();
@@ -413,7 +428,22 @@
   }
   setInterval(() => { const n = document.getElementById('clock'); if (n && S.match) { n.textContent = timerText(); const s = (S.match.deadline - (Date.now() + S.skew)) / 1000; n.classList.toggle('low', s < 10); } }, 250);
 
+  function soloElapsed() {
+    const so = S.match.solo; if (!so) return 0;
+    if (S.match.status !== 'active' || !so.lastActive) return so.activeMs;
+    return so.activeMs + Math.min(120000, Math.max(0, Date.now() + S.skew - so.lastActive));
+  }
+  setInterval(() => { const n = document.getElementById('soloclock'); if (n && S.match && S.match.solo) n.textContent = fmtTime(soloElapsed()); }, 500);
+  function soloBoard() {
+    const m = S.match;
+    return el('div', { class: 'scoreboard solo' }, [
+      el('div', { class: 'sb me' }, [el('div', { class: 'sb-name', text: 'Time' }), el('div', { id: 'soloclock', class: 'sb-pts', text: fmtTime(soloElapsed()) })]),
+      el('div', { class: 'sb-mid' }, [el('div', { class: 'sb-left', text: `${m.remaining} letters left` })]),
+      el('div', { class: 'sb them' }, [el('div', { class: 'sb-name', text: 'Mistakes' }), el('div', { class: 'sb-pts', text: String(m.solo.mistakes) })])
+    ]);
+  }
   function scoreboard() {
+    if (S.match.mode === 'solo') return soloBoard();
     const m = S.match, o = opp();
     const box = (uid, cls) => el('div', { class: 'sb ' + cls + (m.status === 'active' && m.turn === uid ? ' turn' : '') }, [
       el('div', { class: 'sb-name', text: uid ? nameOf(uid) : 'Waiting\u2026' }),
@@ -474,7 +504,7 @@
     inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') submitGuess(); });
     return el('div', { class: 'bar' }, [
       el('div', { class: 'bar-clue' }, [el('b', { text: `${e.num}-${e.dir === 'across' ? 'Across' : 'Down'} (${e.len}) ` }), e.clue]),
-      el('div', { class: 'bar-sub', text: `Worth ${blanks} point${blanks === 1 ? '' : 's'} (only new letters count). ` + (blanks < e.len ? `Type the ${blanks} missing letter${blanks === 1 ? '' : 's'}, or the whole word.` : 'Type the whole word.') }),
+      el('div', { class: 'bar-sub', text: (m.mode === 'solo' ? '' : `Worth ${blanks} point${blanks === 1 ? '' : 's'} (only new letters count). `) + (blanks < e.len ? `Type the ${blanks} missing letter${blanks === 1 ? '' : 's'}, or the whole word.` : 'Type the whole word.') }),
       el('div', { class: 'bar-row' }, [inp, el('button', { class: 'primary', text: 'Submit', disabled: S.busy || null, onclick: submitGuess })]),
       retriesPill()
     ]);
@@ -497,7 +527,7 @@
       ...P().entries.filter(e => e.dir === dir).map(e => {
         const by = m.filled[e.id];
         return el('button', { class: 'clue' + (S.sel === e.id ? ' on' : '') + (by ? ' done ' + (by === 'auto' ? 'auto' : by === m.you ? 'me' : 'them') : ''), onclick: () => selectEntry(e) }, [
-          el('span', { class: 'cn', text: String(e.num) }), el('span', { class: 'ct', text: e.clue }), el('span', { class: 'cl', text: by ? '' : String(patternOf(e).filter(x => !x).length) + ' pt' })
+          el('span', { class: 'cn', text: String(e.num) }), el('span', { class: 'ct', text: e.clue }), el('span', { class: 'cl', text: by ? '' : m.mode === 'solo' ? String(e.len) : String(patternOf(e).filter(x => !x).length) + ' pt' })
         ]);
       })
     ]);
@@ -550,7 +580,11 @@
   function matchView() {
     const m = S.match;
     if (m.status === 'waiting') return waitingView();
-    const banner = m.status === 'done' ? el('div', { class: 'banner ' + (m.winner === m.you ? 'win' : m.winner ? 'lose' : 'draw') }, [
+    const banner = m.status === 'done' && m.mode === 'solo' ? el('div', { class: 'banner ' + (m.solo.gaveUp ? 'draw' : 'win') }, [
+      el('div', { class: 'banner-big', text: m.solo.gaveUp ? 'Puzzle ended' : 'Solved!' }),
+      el('div', { text: `${fmtTime(m.solo.activeMs)} \u00b7 ${m.solo.mistakes} mistake${m.solo.mistakes === 1 ? '' : 's'}` + (m.solo.gaveUp ? ' \u00b7 answers revealed in grey' : '') }),
+      el('button', { class: 'primary', text: 'Next solo puzzle', onclick: async () => { try { const out = await api(`/api/matches/${m.code}/rematch`, { method: 'POST' }); go('/m/' + out.code); } catch (e) { toast(e.message, 'warn'); } } })
+    ]) : m.status === 'done' ? el('div', { class: 'banner ' + (m.winner === m.you ? 'win' : m.winner ? 'lose' : 'draw') }, [
       el('div', { class: 'banner-big', text: m.winner === m.you ? 'You win!' : m.winner ? `${nameOf(m.winner)} wins` : 'It\u2019s a draw' }),
       el('div', { text: `${m.scores[m.you] || 0} \u2013 ${m.scores[opp()] || 0}` }),
       m.best ? el('div', { class: 'banner-sub', text: [[m.you, 'Your'], [opp(), `${nameOf(opp())}\u2019s`]].filter(([u]) => m.best[u]).map(([u, who]) => `${who} biggest word: ${m.best[u].word} (+${m.best[u].pts})`).join(' \u00b7 ') }) : null,
@@ -562,11 +596,12 @@
       banner,
       entryBar(),
       gridView(),
-      m.status === 'active' && myTurn() ? el('div', { class: 'turn-actions' }, [el('button', { class: 'link', text: 'Pass my turn', onclick: () => socket.emit('pass', { code: S.code }, () => { S.sel = null; render(); }) })]) : null,
+      m.status === 'active' && myTurn() && m.mode !== 'solo' ? el('div', { class: 'turn-actions' }, [el('button', { class: 'link', text: 'Pass my turn', onclick: () => socket.emit('pass', { code: S.code }, () => { S.sel = null; render(); }) })]) : null,
       clueLists(),
-      logLines(),
+      m.mode !== 'solo' ? logLines() : null,
       el('div', { class: 'foot' }, [
         el('span', { class: 'muted' }, [`${P().title} \u00b7 ${P().author}`, P().source ? el('a', { href: P().source, target: '_blank', rel: 'noopener', text: ` \u00b7 ${P().license}` }) : (P().license && P().license !== 'Original' ? ' \u00b7 ' + P().license : '')]),
+        m.status === 'active' && m.mode === 'solo' ? el('button', { class: 'link danger', text: 'End puzzle & show answers', onclick: () => { if (confirm('End this puzzle and reveal the answers?')) socket.emit('giveup', { code: S.code }); } }) :
         m.status === 'active' ? el('button', { class: 'link danger', text: 'Resign', onclick: () => { if (confirm('Resign this match? Your opponent wins.')) socket.emit('resign', { code: S.code }); } }) : el('button', { class: 'primary', text: 'New match', onclick: () => go('/new') })
       ]),
       el('div', { class: 'foot' }, [

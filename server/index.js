@@ -108,6 +108,7 @@ async function watching(code, uid) {
   return sockets.some(s => s.data.uid === uid && s.data.visible !== false);
 }
 async function notifyAfter(m, before) {
+  if (m.mode === 'solo') return;
   try {
     const names = await namesFor(m);
     const url = '/m/' + m.code;
@@ -167,6 +168,8 @@ app.get('/api/matches', Auth.requireUser, async (req, res) => {
       if (r.status === 'waiting' && r.invitee === uid) {
         return { code: r.code, status: 'challenge', mode: r.mode, retries: r.retries, turnSeconds: r.turn_seconds, opponent: r.n1, rematch: !!r.rematch_of, updatedAt: r.updated_at };
       }
+      const s0 = r.state || {};
+      if (r.mode === 'solo') return { code: r.code, status: r.status, mode: 'solo', solo: true, you: (s0.scores || {})[uid] || 0, mistakes: s0.mistakes || 0, activeMs: s0.activeMs || 0, gaveUp: !!s0.gaveUp, updatedAt: r.updated_at };
       const opp = r.p1 === uid ? r.p2 : r.p1;
       const s = r.state || {};
       return {
@@ -210,9 +213,26 @@ async function playerStats(uid) {
   return out;
 }
 
+async function soloStats(uid) {
+  const { rows } = await pool.query(`SELECT m.state, m.puzzle_id FROM matches m WHERE m.mode = 'solo' AND m.status = 'done' AND m.p1 = $1`, [uid]);
+  const out = { finished: 0, endedEarly: 0, avgMistakes: 0, best: {} };
+  let mist = 0;
+  rows.forEach(r => {
+    const st = r.state || {};
+    if (st.gaveUp) { out.endedEarly++; return; }
+    out.finished++; mist += st.mistakes || 0;
+    const size = (Puzzles.get(r.puzzle_id) || {}).size || 'other';
+    const t = st.activeMs || 0;
+    if (!out.best[size] || t < out.best[size]) out.best[size] = t;
+  });
+  out.avgMistakes = out.finished ? Math.round(mist / out.finished * 10) / 10 : 0;
+  return out;
+}
 app.get('/api/stats', Auth.requireUser, async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json(await playerStats(req.user.id));
+  const st = await playerStats(req.user.id);
+  st.solo = await soloStats(req.user.id);
+  res.json(st);
 });
 app.get('/api/players/:id', Auth.requireUser, async (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -286,7 +306,7 @@ async function challengePush(fromUid, toUid, code, rematch) {
 app.post('/api/matches', Auth.requireUser, async (req, res) => {
   const s = Match.sanitizeSettings(req.body);
   const opp = parseInt((req.body || {}).opponent, 10);
-  if (opp) {
+  if (opp && s.mode !== 'solo') {
     if (opp === req.user.id) return res.status(400).json({ error: 'Pick someone else.' });
     const { rows } = await pool.query('SELECT id FROM users WHERE id = $1', [opp]);
     if (!rows[0]) return res.status(404).json({ error: 'Player not found.' });
@@ -297,6 +317,11 @@ app.post('/api/matches', Auth.requireUser, async (req, res) => {
   }
   const out0 = await createMatch(req.user.id, s);
   if (out0.error) return res.status(400).json(out0);
+  if (s.mode === 'solo') {
+    const m = await loadMatch(out0.code);
+    Match.beginSolo(m, Date.now());
+    await saveMatch(m);
+  }
   return res.json(out0);
 });
 
@@ -305,6 +330,12 @@ app.post('/api/matches/:code/rematch', Auth.requireUser, async (req, res) => {
   const m = await loadMatch(req.params.code);
   const uid = req.user.id;
   if (!m || (m.p1 !== uid && m.p2 !== uid) || m.status !== 'done') return res.status(400).json({ error: 'Can\u2019t rematch this one.' });
+  if (m.mode === 'solo') {
+    const out = await createMatch(uid, { mode: 'solo', size: (Puzzles.get(m.puzzleId) || {}).size || 'any', retries: 0, turnSeconds: null });
+    if (out.error) return res.status(400).json(out);
+    const nm = await loadMatch(out.code); Match.beginSolo(nm, Date.now()); await saveMatch(nm);
+    return res.json({ code: out.code, started: true });
+  }
   const opp = m.p1 === uid ? m.p2 : m.p1;
   const { rows: existing } = await pool.query(`SELECT code, p1 FROM matches WHERE rematch_of = $1 AND status <> 'done' ORDER BY created_at DESC LIMIT 1`, [m.code]);
   if (existing[0]) {
@@ -421,6 +452,7 @@ io.on('connection', (socket) => {
   socket.on('guess', act((m, d, now) => Match.guess(m, uid, d.entry, d.word, now)));
   socket.on('pass', act((m, d, now) => Match.pass(m, uid, now)));
   socket.on('resign', act((m, d, now) => Match.resign(m, uid, now)));
+  socket.on('giveup', act((m, d, now) => Match.giveUp(m, uid, now)));
 });
 
 // ---------- Boot ----------
